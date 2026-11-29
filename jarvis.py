@@ -23,11 +23,9 @@ import wave
 from datetime import datetime
 from typing import Iterator, NamedTuple
 
-# A status-only CLI call must never print an import traceback with local paths.
-if "--status-json" in sys.argv[1:]:
-    speech = None  # type: ignore[assignment]
-else:
-    import speech
+# Loaded lazily in main() so a status-only CLI call never prints an import
+# traceback containing local paths.
+speech = None  # type: ignore[assignment]
 from obs_ws import OBSClient, OBSWebSocketError, obs_websocket_config
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -394,11 +392,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global speech
     args = parse_args(argv)
-    if args.list_devices:
-        speech.list_devices()
-        return 0
-
     obs_cfg = obs_websocket_config()
     host = args.host or os.environ.get("OBS_WS_HOST", "127.0.0.1")
     port = args.port or int(os.environ.get("OBS_WS_PORT", obs_cfg.get("server_port", 4455)))
@@ -415,6 +410,11 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             link.close()
         print(json.dumps(data, separators=(",", ":")))
+        return 0
+
+    import speech  # only load the audio stack after the status branch
+    if args.list_devices:
+        speech.list_devices()
         return 0
 
     config = load_config(args.config)

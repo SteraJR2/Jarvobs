@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 from contextlib import redirect_stdout
 from io import StringIO
 
@@ -431,6 +432,41 @@ def test_status_json_cli_does_not_leak_paths_when_speech_import_fails() -> None:
           f"rc={proc.returncode} out={proc.stdout!r} err={proc.stderr!r}")
 
 
+def test_status_json_with_list_devices_does_not_leak_paths() -> None:
+    workdir = tempfile.mkdtemp(prefix="jarvis-status-flags-")
+    for name in ("jarvis.py", "obs_ws.py"):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as src:
+            with open(os.path.join(workdir, name), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+    proc = subprocess.run(
+        [sys.executable, os.path.join(workdir, "jarvis.py"),
+         "--status-json", "--list-devices", "--port", "1"],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    leaked = workdir in proc.stderr or workdir in proc.stdout or "Traceback" in proc.stderr
+    check("status json with list-devices hides paths",
+          not leaked and proc.returncode == 0 and proc.stdout.strip().startswith("{"),
+          f"rc={proc.returncode} out={proc.stdout!r} err={proc.stderr!r}")
+
+
+def test_list_devices_still_uses_lazy_speech_import() -> None:
+    fake = types.ModuleType("speech")
+    called: list[bool] = []
+    fake.list_devices = lambda: called.append(True)  # type: ignore[attr-defined]
+    old_module = sys.modules.get("speech")
+    old_speech = jarvis.speech
+    sys.modules["speech"] = fake
+    try:
+        rc = jarvis.main(["--list-devices"])
+    finally:
+        if old_module is None:
+            sys.modules.pop("speech", None)
+        else:
+            sys.modules["speech"] = old_module
+        jarvis.speech = old_speech
+    check("list devices still works with lazy import", rc == 0 and called, f"rc={rc} called={called}")
+
+
 if __name__ == "__main__":
     test_matching()
     test_local_config_overlay()
@@ -463,6 +499,8 @@ if __name__ == "__main__":
     test_status_json_reports_buffer_and_never_echoes_password()
     test_status_json_is_read_only_and_handles_unreachable()
     test_status_json_cli_does_not_leak_paths_when_speech_import_fails()
+    test_status_json_with_list_devices_does_not_leak_paths()
+    test_list_devices_still_uses_lazy_speech_import()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

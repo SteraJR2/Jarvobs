@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -115,17 +114,18 @@ internal sealed class MainForm : Form
                 _status.Text = "Status: unavailable";
                 return;
             }
-            using var doc = JsonDocument.Parse(result.Stdout.Trim());
-            JsonElement obj = doc.RootElement;
-            bool obs = GetBool(obj, "obsRunning");
-            bool owned = GetBool(obj, "obsOwned");
-            bool helper = GetBool(obj, "helperRunning");
-            bool ws = GetBool(obj, "websocketReachable");
-            bool? buffer = GetNullableBool(obj, "replayBufferActive");
-            string obsText = obs ? (owned ? "running (ours)" : "running") : "stopped";
-            string helperText = helper ? "on" : "off";
-            string wsText = ws ? "reachable" : "unreachable";
-            string bufferText = buffer is null ? "unknown" : buffer.Value ? "on" : "off";
+            StatusState? state = StatusParser.Parse(result.Stdout.Trim());
+            if (result.ExitCode != 0 || state is null || state.HasError)
+            {
+                _status.Text = "Status: unavailable";
+                return;
+            }
+            string obsText = state.ObsRunning
+                ? (state.ObsOwned ? "running (ours)" : "running") : "stopped";
+            string helperText = state.HelperRunning ? "on" : "off";
+            string wsText = state.WebSocketReachable ? "reachable" : "unreachable";
+            string bufferText = state.ReplayBufferActive is null
+                ? "unknown" : state.ReplayBufferActive.Value ? "on" : "off";
             _status.Text = $"Status: OBS {obsText} | helper {helperText} | WebSocket {wsText} | buffer {bufferText}";
         }
         catch (Exception)
@@ -136,20 +136,6 @@ internal sealed class MainForm : Form
         {
             _statusBusy = false;
         }
-    }
-
-    private static bool GetBool(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
-
-    private static bool? GetNullableBool(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var value)) return null;
-        return value.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => null,
-        };
     }
 
     private static async Task<(string Stdout, string Stderr, int ExitCode)> RunPowerShellAsync(

@@ -23,7 +23,11 @@ import wave
 from datetime import datetime
 from typing import Iterator, NamedTuple
 
-import speech
+# A status-only CLI call must never print an import traceback with local paths.
+if "--status-json" in sys.argv[1:]:
+    speech = None  # type: ignore[assignment]
+else:
+    import speech
 from obs_ws import OBSClient, OBSWebSocketError, obs_websocket_config
 
 ROOT = os.path.dirname(os.path.abspath(__file__))

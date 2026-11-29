@@ -240,8 +240,10 @@ Check "status output contains no local paths" ($statusOut -notmatch [regex]::Esc
 [IO.File]::WriteAllText((Join-Path $fakePythonDir "python.cmd"), "@echo off`necho PII_TOKEN $tmp")
 $env:PATH = "$fakePythonDir;$oldPath"
 $statusFailOut = & (Join-Path $scriptsDir "jarvis-status.ps1") 2>&1 | Out-String
+$statusFailCode = $LASTEXITCODE
 $env:PATH = $oldPath
 Check "status failure is redacted" ($statusFailOut -match "status unavailable" -and $statusFailOut -notmatch "PII_TOKEN" -and $statusFailOut -notmatch [regex]::Escape($tmp)) $statusFailOut
+Check "status failure exits nonzero for the ui" ($statusFailCode -ne 0) "exit=$statusFailCode $statusFailOut"
 
 for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $tmp); $i++) {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

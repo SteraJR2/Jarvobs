@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../../src/JarvisLauncher/RootFinder.cs" Link="RootFinder.cs" />
     <Compile Include="../../src/JarvisLauncher/ActionGate.cs" Link="ActionGate.cs" />
+    <Compile Include="../../src/JarvisLauncher/StatusParser.cs" Link="StatusParser.cs" />
   </ItemGroup>
 </Project>

@@ -49,3 +49,4 @@ $data = [ordered]@{
     error = $statusError
 }
 Write-Output ($data | ConvertTo-Json -Compress)
+if ($statusError) { exit 1 }

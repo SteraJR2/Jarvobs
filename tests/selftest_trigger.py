@@ -400,10 +400,11 @@ def test_status_json_reports_buffer_and_never_echoes_password() -> None:
             "--status-json", "--port", str(mock.port), "--password", PASSWORD,
             "--no-partials",
         ])
-    data = json.loads(out)
-    check("status json sees reachable OBS with active buffer",
-          data.get("reachable") is True and data.get("replay_buffer_active") is True, out)
+    check("status json emits exactly the two expected fields",
+          out.strip() == '{"reachable":true,"replay_buffer_active":true}', out)
     check("status json hides password", PASSWORD not in out and mock.port > 0, out)
+    check("status json makes only a read-only request",
+          mock.requests == ["GetReplayBufferStatus"], str(mock.requests))
 
 
 def test_status_json_is_read_only_and_handles_unreachable() -> None:
@@ -412,6 +413,22 @@ def test_status_json_is_read_only_and_handles_unreachable() -> None:
     check("status json reports unreachable without starting a buffer",
           data.get("reachable") is False and data.get("replay_buffer_active") is None, out)
     check("status json does not start replay buffer", "StartReplayBuffer" not in out, out)
+
+
+def test_status_json_cli_does_not_leak_paths_when_speech_import_fails() -> None:
+    workdir = tempfile.mkdtemp(prefix="jarvis-status-import-")
+    for name in ("jarvis.py", "obs_ws.py"):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as src:
+            with open(os.path.join(workdir, name), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+    proc = subprocess.run(
+        [sys.executable, os.path.join(workdir, "jarvis.py"), "--status-json", "--port", "1"],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    leaked = workdir in proc.stderr or workdir in proc.stdout or "Traceback" in proc.stderr
+    check("status json cli hides paths when speech is missing",
+          not leaked and proc.returncode == 0 and proc.stdout.strip().startswith("{"),
+          f"rc={proc.returncode} out={proc.stdout!r} err={proc.stderr!r}")
 
 
 if __name__ == "__main__":
@@ -445,6 +462,7 @@ if __name__ == "__main__":
     test_committed_config_enables_both_wakes()
     test_status_json_reports_buffer_and_never_echoes_password()
     test_status_json_is_read_only_and_handles_unreachable()
+    test_status_json_cli_does_not_leak_paths_when_speech_import_fails()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

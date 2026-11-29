@@ -59,6 +59,20 @@ gate.End();
 Check("action gate rejects a second click and reopens after end",
       first && !second && busy && reopened, $"{first}/{second}/{busy}/{reopened}");
 
+string valid = "{\"obsRunning\":true,\"obsOwned\":true,\"helperRunning\":false,"
+             + "\"websocketReachable\":true,\"replayBufferActive\":true,\"error\":null}";
+StatusState? state = StatusParser.Parse(valid);
+Check("status parser reads every field",
+      state is { HasError: false, ObsRunning: true, ObsOwned: true, HelperRunning: false,
+                 WebSocketReachable: true, ReplayBufferActive: true }, state?.ToString() ?? "null");
+
+string unavailable = "{\"obsRunning\":false,\"obsOwned\":false,\"helperRunning\":false,"
+                   + "\"websocketReachable\":false,\"replayBufferActive\":null,"
+                   + "\"error\":\"status unavailable\"}";
+Check("status parser flags an error instead of false facts",
+      StatusParser.Parse(unavailable)?.HasError == true, "error field ignored");
+Check("status parser rejects malformed json", StatusParser.Parse("not json") is null, "accepted");
+
 foreach (string dir in new[] { root, scriptOnly, localOnly })
 {
     try { Directory.Delete(dir, true); }

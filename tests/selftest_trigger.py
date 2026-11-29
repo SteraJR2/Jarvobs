@@ -15,6 +15,7 @@ import time
 import types
 from contextlib import redirect_stdout
 from io import StringIO
+from typing import Callable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,11 +26,28 @@ import jarvis  # noqa: E402
 from selftest_ws import PASSWORD, MockOBS  # noqa: E402
 
 results: list[tuple[bool, str]] = []
+skipped: list[tuple[str, str]] = []
+MODEL_DIR = os.path.join(ROOT, "models", "vosk-model-small-it-0.22")
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
     results.append((ok, name))
     print(("PASS  " if ok else "FAIL  ") + name + (f"  [{detail}]" if detail and not ok else ""))
+
+
+def skip(name: str, reason: str) -> None:
+    skipped.append((name, reason))
+    print(f"SKIP  {name}  [{reason}]")
+
+
+def model_test(fn: Callable[[], None]) -> None:
+    """Run a model-dependent test only when the configured model is installed."""
+    if os.path.isdir(MODEL_DIR):
+        fn()
+    else:
+        skip(fn.__name__,
+             f"{MODEL_DIR} missing (models/ is git-ignored); "
+             "download the Italian model to run this test")
 
 
 class Clock:
@@ -567,7 +585,7 @@ def test_list_devices_still_uses_lazy_speech_import() -> None:
     check("list devices still works with lazy import", rc == 0 and called, f"rc={rc} called={called}")
 
 
-if __name__ == "__main__":
+def main() -> int:
     test_matching()
     test_local_config_overlay()
     test_wait_for_obs_returns_when_server_is_up()
@@ -590,11 +608,11 @@ if __name__ == "__main__":
     test_unknown_words_are_not_logged()
     test_low_confidence_does_not_fire()
     test_cooldown()
-    test_end_to_end()
-    test_jarvis_lookalike_wav_fires()
+    model_test(test_end_to_end)
+    model_test(test_jarvis_lookalike_wav_fires)
     test_log_includes_confidence()
-    test_debug_log_has_no_full_transcript()
-    test_buffer_inactive()
+    model_test(test_debug_log_has_no_full_transcript)
+    model_test(test_buffer_inactive)
     test_committed_config_enables_both_wakes()
     test_status_json_reports_buffer_and_never_echoes_password()
     test_status_json_is_read_only_and_handles_unreachable()
@@ -609,5 +627,10 @@ if __name__ == "__main__":
     test_stop_buffer_cli_redacts_errors()
     test_cli_modes_redact_malformed_port_env()
     failed = [name for ok, name in results if not ok]
-    print(f"\n{len(results) - len(failed)}/{len(results)} passed")
-    sys.exit(1 if failed else 0)
+    tail = f", {len(skipped)} skipped" if skipped else ""
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed{tail}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

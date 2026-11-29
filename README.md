@@ -226,8 +226,14 @@ While gaming, count events in `heard.log`:
 ```powershell
 python tests\selftest_ws.py          # obs-websocket client, no OBS needed
 python tests\selftest_trigger.py     # matcher, cooldown, fake-OBS wav runs
+python tests\selftest_skip_handling.py   # fresh-clone skips when models/ is absent
+python tests\selftest_model_error.py     # missing-model error names the model
 powershell -ExecutionPolicy Bypass -File tests\selftest_launcher.ps1
 ```
+
+`selftest_trigger.py` skips its four model-dependent checks when
+`models/vosk-model-small-it-0.22` is absent, so a fresh clone still passes with
+a clear `SKIP` reason; install the model to run those checks.
 
 ## Troubleshooting
 

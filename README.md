@@ -123,7 +123,7 @@ python jarvis.py --wav "$env:TEMP\tts.wav" --wav-repeat 3
 | `wake_word` / `command` | Decoded words for stage 1 and stage 2 |
 | `command_window_seconds` | Time allowed between wake and command (default 3) |
 | `min_confidence` | Minimum Vosk word confidence (default 0.7) |
-| `trigger` | Full decoded phrases that fire |
+| `trigger` | Extra decoded spellings added to the Vosk grammar; firing is decided by `wake_word` + `command` |
 | `decoys` | Decoded but never fired; they stop lookalikes from being forced onto the trigger |
 | `cooldown_seconds` | Minimum gap between clips (default 10) |
 | `device` | Microphone; overridden by `config.local.json` |
@@ -166,9 +166,11 @@ While gaming, count events in `heard.log`:
 ```
 
 - Something else keeps saving clips: add the exact `heard=` text to `decoys`.
-- Your phrase is missed: check the `heard=` line; add its spelling to `trigger`
-  if the words decoded differently, or lower `min_confidence` (e.g. 0.6) if
-  confidence is low.
+- Your phrase is missed: check the `heard=` line. If the wake word or command
+  decoded differently, change `wake_word`/`command` and add that spelling to
+  `trigger` so the grammar accepts it; if confidence is low, lower
+  `min_confidence` (e.g. 0.6). Adding a phrase to `trigger` alone does **not**
+  make it fire.
 - `jarvis.py --debug` prints every finalized recognition with word confidences
   to the console only. It never writes a full transcript to disk.
 

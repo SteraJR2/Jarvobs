@@ -57,20 +57,20 @@ try {
         throw "Archive file list differs from allowlist: $($names -join ', ')"
     }
 
-    # Two known-benign generic strings ship with the runtime: bare "AppData"
-    # resource names inside the exe and a public contact address in Microsoft's
-    # third-party notice. User-supplied terms are never exempt, and real path
-    # patterns ([A-Z]:\Users\) are still checked in every file.
+    # Only path-shaped AppData is treated as personal data: bare "AppData"
+    # resource names and the APPDATA environment variable are legitimate.
+    # The public contact address in Microsoft's third-party notice is the sole
+    # pattern/file exemption. User-supplied terms are never exempt.
     $benign = @(
-        @{ File = 'JarvisLauncher.exe'; Pattern = 'AppData' },
-        @{ File = 'DOTNET-THIRD-PARTY-NOTICES.txt'; Pattern = '@gmail' }
+        @{ File = 'DOTNET-THIRD-PARTY-NOTICES.txt'; Name = 'gmail' }
     )
     $generic = @(
-        @{ Pattern = '[A-Z]:\\Users\\'; Regex = $true },
-        @{ Pattern = 'AppData'; Regex = $false },
-        @{ Pattern = '@gmail'; Regex = $false },
-        @{ Pattern = '@users.noreply'; Regex = $false }
+        @{ Name = 'users path'; Pattern = '[A-Z]:\\Users\\'; Regex = $true },
+        @{ Name = 'AppData path'; Pattern = '(?:[\\/]AppData(?=[\\/])|(?<![A-Za-z0-9_])AppData[\\/])'; Regex = $true },
+        @{ Name = 'gmail'; Pattern = '@gmail'; Regex = $false },
+        @{ Name = 'noreply'; Pattern = '@users.noreply'; Regex = $false }
     )
+    $ignoreCase = [Text.RegularExpressions.RegexOptions]::IgnoreCase
     $leakTotal = 0
     foreach ($file in Get-ChildItem -LiteralPath $extract -Recurse -File) {
         $relative = $file.FullName.Substring($extract.Length + 1)
@@ -81,16 +81,16 @@ try {
             foreach ($pattern in $generic) {
                 $exempt = $false
                 foreach ($entry in $benign) {
-                    if ($entry.File -eq $relative -and $entry.Pattern -eq $pattern.Pattern) {
+                    if ($entry.File -eq $relative -and $entry.Name -eq $pattern.Name) {
                         $exempt = $true
                     }
                 }
                 if ($exempt) { continue }
                 if ($pattern.Regex) {
-                    $count += [regex]::Matches($text, $pattern.Pattern).Count
+                    $count += [regex]::Matches($text, $pattern.Pattern, $ignoreCase).Count
                 }
                 else {
-                    $count += Count-Literal $text $pattern.Pattern $false
+                    $count += Count-Literal $text $pattern.Pattern
                 }
             }
             foreach ($term in $terms) { $count += Count-Literal $text $term }

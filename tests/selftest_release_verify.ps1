@@ -111,6 +111,17 @@ try {
         ($pathRun.Code -ne 0 -and $pathRun.Text -match 'JarvisLauncher.exe') `
         "code=$($pathRun.Code)"
 
+    $utf16Folder = Join-Path $work 'utf16leak'
+    New-Item -ItemType Directory -Path $utf16Folder | Out-Null
+    $utf16Zip = New-Zip $utf16Folder $token
+    [IO.File]::WriteAllBytes((Join-Path (Join-Path $utf16Folder 'stage') 'JarvisLauncher.exe'),
+        [Text.Encoding]::Unicode.GetBytes('c:\users\SyntheticUser\AppData\Local\marker'))
+    $utf16Zip = Update-Zip $utf16Folder 'Jarvobs-v0.1.0-win-x64.zip'
+    $utf16Run = Invoke-Verify $utf16Zip ''
+    Check 'lowercase UTF-16LE path in the exe is detected' `
+        ($utf16Run.Code -ne 0 -and $utf16Run.Text -match 'JarvisLauncher.exe') `
+        "code=$($utf16Run.Code)"
+
     $mailFolder = Join-Path $work 'mailleak'
     New-Item -ItemType Directory -Path $mailFolder | Out-Null
     $mailZip = New-Zip $mailFolder $token
@@ -121,6 +132,28 @@ try {
     Check 'gmail address in a non-notice file is still detected' `
         ($mailRun.Code -ne 0 -and $mailRun.Text -match 'BUILD_INFO.txt') `
         "code=$($mailRun.Code)"
+
+    $caseFolder = Join-Path $work 'caseleak'
+    New-Item -ItemType Directory -Path $caseFolder | Out-Null
+    $caseZip = New-Zip $caseFolder $token
+    Set-Content -LiteralPath (Join-Path (Join-Path $caseFolder 'stage') 'BUILD_INFO.txt') `
+        -Value 'owner synthetic@GMAIL.com synthetic@USERS.NOREPLY.github.com'
+    $caseZip = Update-Zip $caseFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $caseRun = Invoke-Verify $caseZip ''
+    Check 'uppercase email aliases are detected' `
+        ($caseRun.Code -ne 0 -and $caseRun.Text -match 'BUILD_INFO.txt') `
+        "code=$($caseRun.Code)"
+
+    $appFolder = Join-Path $work 'appleak'
+    New-Item -ItemType Directory -Path $appFolder | Out-Null
+    $appZip = New-Zip $appFolder $token
+    Set-Content -LiteralPath (Join-Path (Join-Path $appFolder 'stage') 'BUILD_INFO.txt') `
+        -Value 'profile ~\AppData\Local\marker'
+    $appZip = Update-Zip $appFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $appRun = Invoke-Verify $appZip ''
+    Check 'path-shaped AppData outside the exe is detected' `
+        ($appRun.Code -ne 0 -and $appRun.Text -match 'BUILD_INFO.txt') `
+        "code=$($appRun.Code)"
 
     $extraFolder = Join-Path $work 'extra'
     New-Item -ItemType Directory -Path $extraFolder | Out-Null

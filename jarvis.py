@@ -222,6 +222,40 @@ class ObsLink:
             self._drop(exc)
             return "failed"
 
+    def stop_buffer(self, poll_timeout: float = 5.0, poll_interval: float = 0.25) -> str:
+        """Stop only the replay buffer, never a recording or a stream.
+
+        Returns 'stopped', 'inactive', 'busy', 'unavailable' or 'failed'.
+        'busy' means recording/streaming is active or its status is unknown:
+        leave OBS's own prompt alone instead of guessing.
+        """
+        if not self._connect():
+            return "unavailable"
+        try:
+            for request_type in ("GetRecordStatus", "GetStreamStatus"):
+                try:
+                    state = self.client.request(request_type, timeout=1.5)
+                except OBSWebSocketError:
+                    return "busy"
+                if bool(state.get("outputActive")):
+                    return "busy"
+            state = self.client.request("GetReplayBufferStatus", timeout=1.5)
+            if not bool(state.get("outputActive")):
+                return "inactive"
+            self.client.request("StopReplayBuffer", timeout=5.0)
+            deadline = time.monotonic() + max(0.0, poll_timeout)
+            while True:
+                state = self.client.request("GetReplayBufferStatus", timeout=1.5)
+                if not bool(state.get("outputActive")):
+                    return "stopped"
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return "failed"
+                time.sleep(min(poll_interval, remaining))
+        except OBSWebSocketError as exc:
+            self._drop(exc)
+            return "failed"
+
     def save(self) -> None:
         if not self._connect():
             raise OBSWebSocketError(self.last_error or "not connected to OBS")
@@ -377,6 +411,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--list-devices", action="store_true")
     parser.add_argument("--status-json", action="store_true",
                         help="print read-only OBS state as one compact JSON line")
+    parser.add_argument("--stop-buffer", action="store_true",
+                        help="stop only the replay buffer (used when Quit closes OBS)")
     parser.add_argument("--no-partials", action="store_true")
     parser.add_argument("--debug", action="store_true",
                         help="print every finalized recognition with confidences (console only)")
@@ -412,7 +448,22 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data, separators=(",", ":")))
         return 0
 
-    import speech  # only load the audio stack after the status branch
+    if args.stop_buffer:
+        link = ObsLink(host, port, password, timeout=2.0)
+        try:
+            ok = link.stop_buffer() in ("stopped", "inactive", "busy")
+        except Exception:
+            # Never let a raw exception (which may contain a path or password)
+            # reach the launcher. Only a fixed redacted line is printed.
+            ok = False
+        finally:
+            link.close()
+        if not ok:
+            print("buffer stop unavailable")
+            return 1
+        return 0
+
+    import speech  # only load the audio stack after the status and stop branches
     if args.list_devices:
         speech.list_devices()
         return 0

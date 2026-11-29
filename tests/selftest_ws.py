@@ -43,11 +43,19 @@ class MockOBS:
         require_auth: bool = True,
         buffer_active: bool = True,
         refuse_save: bool = False,
+        record_active: bool = False,
+        stream_active: bool = False,
+        keep_buffer_active: bool = False,
+        refuse_status: bool = False,
     ):
         self.password = password
         self.require_auth = require_auth
         self.buffer_active = buffer_active
         self.refuse_save = refuse_save
+        self.record_active = record_active
+        self.stream_active = stream_active
+        self.keep_buffer_active = keep_buffer_active
+        self.refuse_status = refuse_status
         self.requests: list[str] = []
         self.auth_ok: bool | None = None
         self.error: BaseException | None = None
@@ -126,8 +134,22 @@ class MockOBS:
             request_id = message["d"]["requestId"]
             self.requests.append(request_type)
 
-            if request_type == "GetReplayBufferStatus":
+            if request_type in ("GetRecordStatus", "GetStreamStatus"):
+                if self.refuse_status:
+                    self._respond(
+                        conn, request_type, request_id, None,
+                        result=False, code=204, comment="Unsupported request type",
+                    )
+                else:
+                    active = (self.record_active if request_type == "GetRecordStatus"
+                              else self.stream_active)
+                    self._respond(conn, request_type, request_id, {"outputActive": active})
+            elif request_type == "GetReplayBufferStatus":
                 self._respond(conn, request_type, request_id, {"outputActive": self.buffer_active})
+            elif request_type == "StopReplayBuffer":
+                if not self.keep_buffer_active:
+                    self.buffer_active = False
+                self._respond(conn, request_type, request_id, {})
             elif request_type == "StartReplayBuffer":
                 self.buffer_active = True
                 self._respond(conn, request_type, request_id, {})

@@ -388,11 +388,70 @@ def test_committed_config_enables_both_wakes() -> None:
           all(p in grammar for p in wanted), str(grammar))
 
 
-def run_main_capture(argv: list[str]) -> str:
+def run_main_result(argv: list[str]) -> tuple[int, str]:
     buffer = StringIO()
     with redirect_stdout(buffer):
-        jarvis.main(argv)
-    return buffer.getvalue()
+        rc = jarvis.main(argv)
+    return rc, buffer.getvalue()
+
+
+def run_main_capture(argv: list[str]) -> str:
+    return run_main_result(argv)[1]
+
+
+def test_stop_buffer_stops_active_buffer_and_polls_until_inactive() -> None:
+    with MockOBS(buffer_active=True) as mock:
+        rc, out = run_main_result([
+            "--stop-buffer", "--port", str(mock.port), "--password", PASSWORD,
+        ])
+    ok = (rc == 0 and out == "" and "StopReplayBuffer" in mock.requests
+          and mock.requests[-1] == "GetReplayBufferStatus"
+          and "StartReplayBuffer" not in mock.requests
+          and "SaveReplayBuffer" not in mock.requests)
+    check("stop buffer stops the active buffer and polls until inactive", ok,
+          f"rc={rc} out={out!r} requests={mock.requests}")
+
+
+def test_stop_buffer_skips_when_recording_or_streaming() -> None:
+    bad = []
+    for kwargs in ({"record_active": True}, {"stream_active": True}):
+        with MockOBS(buffer_active=True, **kwargs) as mock:
+            rc, out = run_main_result([
+                "--stop-buffer", "--port", str(mock.port), "--password", PASSWORD,
+            ])
+        if rc != 0 or out != "" or "StopReplayBuffer" in mock.requests:
+            bad.append((kwargs, rc, out, mock.requests))
+    check("stop buffer skips recording or streaming OBS", not bad, str(bad))
+
+
+def test_stop_buffer_skips_when_status_requests_unsupported() -> None:
+    with MockOBS(buffer_active=True, refuse_status=True) as mock:
+        rc, out = run_main_result([
+            "--stop-buffer", "--port", str(mock.port), "--password", PASSWORD,
+        ])
+    ok = rc == 0 and out == "" and "StopReplayBuffer" not in mock.requests
+    check("stop buffer skips when status is unsupported", ok,
+          f"rc={rc} out={out!r} requests={mock.requests}")
+
+
+def test_stop_buffer_times_out_without_hanging() -> None:
+    with MockOBS(buffer_active=True, keep_buffer_active=True) as mock:
+        link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
+        result = link.stop_buffer(poll_timeout=0.6, poll_interval=0.1)
+        link.close()
+    stop_index = mock.requests.index("StopReplayBuffer") if "StopReplayBuffer" in mock.requests else -1
+    polls = mock.requests[stop_index + 1:].count("GetReplayBufferStatus") if stop_index >= 0 else 0
+    check("stop buffer times out without hanging", result == "failed" and polls >= 2,
+          f"result={result} polls={polls} requests={mock.requests}")
+
+
+def test_stop_buffer_cli_redacts_errors() -> None:
+    rc, out = run_main_result([
+        "--stop-buffer", "--port", "1", "--password", PASSWORD,
+    ])
+    check("stop buffer redacts connection errors",
+          rc == 1 and out.strip() == "buffer stop unavailable" and PASSWORD not in out,
+          f"rc={rc} out={out!r}")
 
 
 def test_status_json_reports_buffer_and_never_echoes_password() -> None:
@@ -501,6 +560,11 @@ if __name__ == "__main__":
     test_status_json_cli_does_not_leak_paths_when_speech_import_fails()
     test_status_json_with_list_devices_does_not_leak_paths()
     test_list_devices_still_uses_lazy_speech_import()
+    test_stop_buffer_stops_active_buffer_and_polls_until_inactive()
+    test_stop_buffer_skips_when_recording_or_streaming()
+    test_stop_buffer_skips_when_status_requests_unsupported()
+    test_stop_buffer_times_out_without_hanging()
+    test_stop_buffer_cli_redacts_errors()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

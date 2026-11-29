@@ -19,6 +19,9 @@ if (-not $Version) {
     $Version = [string]$csproj.Project.PropertyGroup.Version
 }
 if (-not $Version) { throw 'No version found in the csproj; pass -Version.' }
+if ($Version -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') {
+    throw "Invalid version '$Version'; use digits and dots with an optional -/+ suffix."
+}
 
 $publish = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-release-publish-' + [guid]::NewGuid().ToString('N'))
 try {

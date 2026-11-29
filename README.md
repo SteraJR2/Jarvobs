@@ -225,7 +225,9 @@ powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 -Zip .\dist\
 
 `build-release.ps1` refuses a dirty tree, publishes the self-contained single-file
 exe with deterministic build flags, copies only the allowlisted files into
-`dist/Jarvobs-v0.1.0-win-x64/`, zips them and writes the `.sha256` file. If you
+`dist/Jarvobs-v0.1.0-win-x64/`, zips them and writes the `.sha256` file. Python
+3.11 must be on `PATH` for `verify-release.ps1`: its status smoke test calls
+`python jarvis.py --status-json`. The venv is not needed for that step. If you
 have extra private terms to scan for, put them one per line in an untracked
 `release-scan-terms.local.txt` and pass `-TermsFile` to the verify script. The
 script reports only match counts and file names, never the term text. Nothing is
@@ -259,9 +261,8 @@ everything else becomes `[unk]` and is discarded.
 logged as `heard=... result=saved` in `heard.log`.
 
 `config.json` is tracked and holds these portable defaults; `config.example.json`
-is only a template for the untracked local paths. Design notes in
-`docs/superpowers/` are kept in the repository as documentation and contain no
-machine-specific paths or credentials.
+is only a template for the untracked local paths. Design notes under
+`docs/superpowers/` are local, ignored files and are not part of the release.
 
 ## Tune false triggers
 

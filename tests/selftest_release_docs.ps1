@@ -36,6 +36,10 @@ Check 'README still documents both bat wrappers' `
     ($readme -match 'jarvis\.bat' -and $readme -match 'stop_jarvis\.bat') 'bat docs missing'
 Check 'README points to the release build and verify scripts' `
     ($readme -match 'build-release\.ps1' -and $readme -match 'verify-release\.ps1') 'release scripts undocumented'
+Check 'README does not promise ignored design docs to release users' `
+    ($readme -notmatch 'kept in the repository as documentation') 'stale docs claim'
+Check 'README notes Python on PATH for verification' `
+    ($readme -match 'Python 3\.11 must be on PATH') 'PATH prerequisite missing'
 
 Write-Output "$failures failures"
 exit $(if ($failures -eq 0) { 0 } else { 1 })

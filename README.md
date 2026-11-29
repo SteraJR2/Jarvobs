@@ -1,8 +1,8 @@
 # Jarvis replay clip
 
-Saves the OBS replay buffer when you say a two-stage trigger into the microphone:
-the wake word **"gennaro"**, then the command **"clip"** (spoken as Italian
-"gennaro clippa") within 3 seconds.
+Saves the OBS replay buffer when you say a two-stage trigger into the microphone.
+Either **"gennaro"** or **"jarvis"** arms a 3-second window for **"clip"**, so
+"gennaro clippa", "jarvis clip" and "jarvis clip that" all save one clip.
 
 The helper runs outside OBS, talks to it over obs-websocket v5, and recognizes
 speech offline on the CPU with Vosk. Nothing is sent to the cloud and no GPU is
@@ -120,25 +120,26 @@ python jarvis.py --wav "$env:TEMP\tts.wav" --wav-repeat 3
 |---|---|
 | `model_path` | Model folder, relative to this repo |
 | `phrase` | Display name of the spoken phrase |
-| `wake_word` / `command` | Decoded words for stage 1 and stage 2 |
+| `wake_word` / `command` | One or more decoded wake words for stage 1 (`["gennaro", "jarvis"]`), plus the stage 2 command (`clip`) |
 | `command_window_seconds` | Time allowed between wake and command (default 3) |
 | `min_confidence` | Minimum Vosk word confidence (default 0.7) |
 | `trigger` | Extra decoded spellings added to the Vosk grammar; firing is decided by `wake_word` + `command` |
-| `decoys` | Decoded but never fired; they stop lookalikes from being forced onto the trigger |
+| `decoys` | Decoded but never fired; currently only `service clip` |
 | `cooldown_seconds` | Minimum gap between clips (default 10) |
 | `device` | Microphone; overridden by `config.local.json` |
 | `log_path` | Log path (`heard.log`, ignored by git) |
 
 The Italian small model has no word "clippa"; it decodes "gennaro clippa" as
 `gennaro clip`. That is why the trigger words differ from the phrase you say.
-Grammar-constrained decoding limits the recognizer to the wake word, command,
-and decoys; everything else becomes `[unk]` and is discarded.
+Grammar-constrained decoding limits the recognizer to both wake words, their
+combinations with the command, the `trigger` spellings and the decoys;
+everything else becomes `[unk]` and is discarded.
 
-**Saying "jarvis clip" will not save a clip.** `jarvis clip`, `jarvis clip that`
-and `service clip` are listed in `decoys`: they were the old trigger and are
-now deliberately decoded but ignored. Use "gennaro clippa" instead. If you see
-`heard='jarvis clip' result=decoy jarvis clip` in `heard.log`, the system is
-working as configured.
+**All three phrases work:** "gennaro clippa", "jarvis clip" and
+"jarvis clip that" each save a clip. They share the same 3-second window and
+10-second cooldown, so a second phrase spoken within 10 seconds is suppressed.
+`service clip` is the only decoy and is decoded but never fired. A save is
+logged as `heard=... result=saved` in `heard.log`.
 
 `config.json` is tracked and holds these portable defaults; `config.example.json`
 is only a template for the untracked local paths. Design notes in
@@ -188,8 +189,9 @@ powershell -ExecutionPolicy Bypass -File tests\selftest_launcher.ps1
   is wrong, or OBS is still starting. The helper retries automatically.
 - **No clips saved** — the helper starts the replay buffer once at startup if
   OBS left it stopped; if it stops later, restart it in OBS. The helper only
-  listens while it is active. Also check that you said "gennaro clippa", not
-  "jarvis clip" (see above), and check the Output settings and clip folder.
+  listens while it is active. Also check that you said one of the three
+  working phrases (see above), that the 10-second cooldown has elapsed, and
+  check the Output settings and clip folder.
 - **Wrong microphone** — run `python jarvis.py --list-devices` and set `device`
   in `config.local.json`.
 - **"(audio overflow)"** — the CPU is overloaded; close other CPU-heavy tasks.

@@ -47,6 +47,7 @@ Edit `config.local.json` and fill in your own paths:
 | `clip_dir` | Your replay-buffer folder, for reference only |
 | `launcher_stdout` / `launcher_stderr` | `.log` files for the hidden helper's output |
 | `pid_path` | PID file used by `stop_jarvis.bat` |
+| `obs_pid_path` | PID file for OBS started by the launcher exe (`obs.pid` by default) |
 | `obs_wait_seconds` | Integer 5-300 seconds to wait for the websocket server (default 60) |
 | `device` | Microphone index or name substring; `null` means system default |
 
@@ -101,7 +102,9 @@ or changed permanently. `stop_jarvis.bat` uses the same invocation for
 The launcher refuses to start a second OBS or a second helper. A PID file is
 only trusted when the process is still Python, its command line contains
 `jarvis.py`, and its start time matches the file; `stop_jarvis.bat` applies the
-same check before stopping anything and never touches OBS. The helper waits up
+same check before stopping anything and never touches OBS. The Windows launcher
+exe records OBS's PID and start time in `obs.pid` only when it starts OBS
+itself; its Quit button closes only that instance. The helper waits up
 to 60 seconds for the websocket server, then keeps retrying while listening.
 Its console output goes to the `.log` files named in `config.local.json`.
 
@@ -113,6 +116,33 @@ python jarvis.py --debug                 # print every recognition + confidence
 python jarvis.py --device 38             # pick a microphone by index
 python jarvis.py --wav "$env:TEMP\tts.wav" --wav-repeat 3
 ```
+
+## Build the launcher exe
+
+```powershell
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+dotnet publish src/JarvisLauncher/JarvisLauncher.csproj -c Release -r win-x64 `
+  --self-contained true -p:PublishSingleFile=true -o publish
+```
+
+Run `publish/JarvisLauncher.exe`. It has **Start Jarvis + OBS** and **Quit Jarvis
++ OBS** buttons and a status line refreshed every 3 seconds. You can add a
+shortcut to that exe in Startup yourself; the app does not register one.
+
+At startup the exe walks upward from its own folder, at most five levels, and
+accepts only a folder containing both `jarvis.ps1` and `config.example.json`.
+That folder is the repo root, and `config.local.json` is read from there; a
+`config.local.json` found above that boundary is never trusted. If no root is
+found, both buttons stay disabled. `publish/` is ignored by git, so no exe or
+local config is committed.
+
+Quit closes only the OBS instance this launcher started, verified by PID and
+start time in `obs.pid`. An OBS that was not started by this launcher is left
+running. If OBS ignores the close request, the launcher waits up to 10 seconds
+and asks before force-killing it. The `.bat` files remain available and keep
+their original behavior.
+
+The exe is **unsigned**; Windows SmartScreen may warn on first run.
 
 ## Config (tracked `config.json`)
 

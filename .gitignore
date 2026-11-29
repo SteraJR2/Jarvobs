@@ -8,7 +8,12 @@ config.local.json
 *.wav
 *.mp3
 heard.log
-jarvis.pid
+*.pid
+
+# .NET build output (never commit the launcher exe)
+bin/
+obj/
+publish/
 
 # Downloaded speech models (Apache 2.0, re-download after clone)
 models/

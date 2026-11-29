@@ -192,6 +192,66 @@ def test_helper_leaves_active_replay_buffer_alone() -> None:
     check("active replay buffer is left alone", ok, f"{result} {mock.requests}")
 
 
+def new_wakes_trigger(clock: Clock) -> jarvis.TwoStageTrigger:
+    return jarvis.TwoStageTrigger(["gennaro", "jarvis"], "clip", 3.0, 10, 0.5,
+                                  ["service clip"], clock=clock)
+
+
+def test_each_wake_fires() -> None:
+    cases = [("gennaro clip", "gennaro clip"),
+             ("jarvis clip", "jarvis clip"),
+             ("jarvis clip that", "jarvis clip")]
+    bad = []
+    for heard, phrase in cases:
+        d = new_wakes_trigger(Clock()).feed(rec(heard))
+        if not (d.matched and d.reason == "fire" and d.phrase == phrase):
+            bad.append((heard, repr(d)))
+    check("all three phrases fire", not bad, str(bad))
+
+
+def test_service_clip_stays_decoy() -> None:
+    d = new_wakes_trigger(Clock()).feed(rec("service clip"))
+    check("service clip stays a decoy",
+          not d.matched and d.reason == "decoy", repr(d))
+
+
+def test_cooldown_shared_across_wakes() -> None:
+    trigger = new_wakes_trigger(Clock())
+    first = trigger.feed(rec("gennaro clip"))
+    second = trigger.feed(rec("jarvis clip"))
+    check("cooldown is shared across phrases",
+          first.matched and second.suppressed and second.reason == "cooldown",
+          f"{first} {second}")
+
+
+def test_window_shared_across_wakes() -> None:
+    clock = Clock()
+    trigger = new_wakes_trigger(clock)
+    wake = trigger.feed(rec("jarvis"))
+    clock.now += 1
+    command = trigger.feed(rec("clip"))
+    check("jarvis arms the shared 3 s window",
+          not wake.matched and command.matched and command.reason == "fire"
+          and command.phrase == "jarvis clip", f"{wake} {command}")
+
+
+def test_window_expires_for_second_wake() -> None:
+    clock = Clock()
+    trigger = new_wakes_trigger(clock)
+    trigger.feed(rec("jarvis"))
+    clock.now += 4
+    late = trigger.feed(rec("clip"))
+    check("second wake window expires after 3 s",
+          not late.matched and late.reason == "near-miss", repr(late))
+
+
+def test_single_wake_still_works() -> None:
+    trigger = jarvis.TwoStageTrigger("gennaro", "clip", 3.0, 10, 0.5,
+                                     clock=Clock())
+    d = trigger.feed(rec("gennaro clip"))
+    check("single-string wake still fires", d.matched and d.reason == "fire", repr(d))
+
+
 def test_cooldown() -> None:
     clock = Clock()
     trigger = new_trigger(clock)
@@ -320,6 +380,12 @@ if __name__ == "__main__":
     test_password_is_redacted()
     test_helper_starts_inactive_replay_buffer()
     test_helper_leaves_active_replay_buffer_alone()
+    test_each_wake_fires()
+    test_service_clip_stays_decoy()
+    test_cooldown_shared_across_wakes()
+    test_window_shared_across_wakes()
+    test_window_expires_for_second_wake()
+    test_single_wake_still_works()
     test_two_stage_wake_then_command()
     test_two_stage_window_expires()
     test_single_final_with_both_words()

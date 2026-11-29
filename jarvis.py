@@ -73,10 +73,11 @@ class Recognition(NamedTuple):
 class TwoStageTrigger:
     """Wake word arms a short window; a command inside it saves one clip."""
 
-    def __init__(self, wake: str, command: str, command_window_seconds: float,
+    def __init__(self, wake: str | list[str], command: str, command_window_seconds: float,
                  cooldown_seconds: float, min_confidence: float,
                  decoys: list[str] | None = None, clock=time.monotonic):
-        self.wake = normalize(wake)
+        self.wakes = [normalize(w) for w in string_list(wake, "wake_word")]
+        self.wakes = [w for w in self.wakes if w]
         self.command = normalize(command)
         self.window = float(command_window_seconds)
         self.cooldown = float(cooldown_seconds)
@@ -84,6 +85,7 @@ class TwoStageTrigger:
         self.decoys = decoys or []
         self._clock = clock
         self._armed_at: float | None = None
+        self._armed_wake: list[str] | None = None
         self._last: float | None = None
 
     @staticmethod
@@ -92,34 +94,58 @@ class TwoStageTrigger:
             words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1)
         )
 
+    @staticmethod
+    def find_index(words: list[str], phrase: list[str]) -> int | None:
+        if not phrase:
+            return None
+        for i in range(len(words) - len(phrase) + 1):
+            if words[i:i + len(phrase)] == phrase:
+                return i
+        return None
+
+    def match_wake(self, words: list[str]) -> tuple[list[str], int] | None:
+        for wake in self.wakes:
+            index = self.find_index(words, wake)
+            if index is not None:
+                return wake, index
+        return None
+
     def feed(self, recognition: Recognition, now: float | None = None) -> Decision:
         now = self._clock() if now is None else now
         words = normalize(recognition.text)
         decoy = find_phrase(recognition.text, self.decoys)
         if decoy:
             self._armed_at = None
+            self._armed_wake = None
             return Decision(False, phrase=decoy, reason="decoy")
         if not words or words == normalize("[unk]"):
             self._armed_at = None
+            self._armed_wake = None
             return Decision(False, reason="ignored")
         if recognition.min_confidence < self.min_confidence:
             self._armed_at = None
+            self._armed_wake = None
             return Decision(False, reason="near-miss")
 
-        has_wake = self.contains(words, self.wake)
-        has_command = self.contains(words, self.command)
+        wake_match = self.match_wake(words)
+        command_index = self.find_index(words, self.command)
         in_window = self._armed_at is not None and now - self._armed_at <= self.window
-        paired = has_wake and has_command and words.index(self.wake[0]) < words.index(self.command[0])
+        paired = (wake_match is not None and command_index is not None
+                  and wake_match[1] < command_index)
 
-        if not (paired or (has_command and in_window)):
-            if has_wake:
+        if not (paired or (command_index is not None and in_window)):
+            if wake_match:
                 self._armed_at = now
+                self._armed_wake = wake_match[0]
                 return Decision(False, reason="wake")
             self._armed_at = None
-            return Decision(False, reason="near-miss" if has_command else "ignored")
+            self._armed_wake = None
+            return Decision(False, reason="near-miss" if command_index is not None else "ignored")
 
+        fired_wake = wake_match[0] if paired else self._armed_wake
         self._armed_at = None
-        phrase = f"{' '.join(self.wake)} {' '.join(self.command)}"
+        self._armed_wake = None
+        phrase = f"{' '.join(fired_wake or self.wakes[0])} {' '.join(self.command)}"
         if self._last is not None and now - self._last < self.cooldown:
             return Decision(True, phrase, suppressed=True,
                             remaining=self.cooldown - (now - self._last), reason="cooldown")
@@ -258,6 +284,20 @@ def config_number(config: dict, key: str, default: float, low: float, high: floa
     if not low <= value <= high:
         raise SystemExit(f"config: {key} must be a number in {low:g}-{high:g}")
     return value
+
+
+def string_list(value: str | list[str] | tuple[str, ...], key: str = "value") -> list[str]:
+    """Normalize a config string or list to stripped, non-empty strings."""
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise SystemExit(f"config: {key} must be a string or list of strings")
+    result = [str(item).strip() for item in items if str(item).strip()]
+    if not result:
+        raise SystemExit(f"config: {key} must not be empty")
+    return result
 
 
 def validate_log_path(path: str) -> str:

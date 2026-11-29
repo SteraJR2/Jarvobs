@@ -10,6 +10,7 @@ New-Item -ItemType Directory -Path $scriptsDir | Out-Null
 $root = Split-Path -Parent $PSScriptRoot
 Copy-Item -LiteralPath (Join-Path $root "jarvis.ps1") -Destination (Join-Path $scriptsDir "jarvis.ps1")
 Copy-Item -LiteralPath (Join-Path $root "stop_jarvis.ps1") -Destination (Join-Path $scriptsDir "stop_jarvis.ps1")
+Copy-Item -LiteralPath (Join-Path $root "jarvis-common.ps1") -Destination (Join-Path $scriptsDir "jarvis-common.ps1") -ErrorAction SilentlyContinue
 
 function Write-Cfg([hashtable]$overrides = @{}) {
     $cfg = @{
@@ -65,6 +66,39 @@ $missing = Join-Path $tmp "missing.json"
 $missingOut = & (Join-Path $scriptsDir "jarvis.ps1") -Config $missing -DryRun 2>&1 | Out-String
 $missingCode = $LASTEXITCODE
 Check "missing config exits 1" ($missingCode -eq 1 -and $missingOut -match "Missing") "$missingCode $missingOut"
+
+# A live python process that is NOT the helper must not block startup or be stopped.
+$pythonExe = (Get-Command python).Source
+$fake = Start-Process -FilePath $pythonExe -ArgumentList '-c "import time; time.sleep(20)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+$pidFile = Join-Path $scriptsDir "jarvis.pid"
+Write-Cfg
+[IO.File]::WriteAllText($pidFile, [string]$fake.Id)
+Run-Dry
+Check "launcher ignores python process without jarvis.py" ($dryCode -eq 0 -and $dryOut -match "start .*pythonw" -and $dryOut -notmatch "helper already running") $dryOut
+
+[IO.File]::WriteAllText($pidFile, [string]$fake.Id)
+$stopOut = & (Join-Path $scriptsDir "stop_jarvis.ps1") 2>&1 | Out-String
+$stopCode = $LASTEXITCODE
+$stillAlive = @(Get-Process -Id $fake.Id -ErrorAction SilentlyContinue).Count -eq 1
+Check "stop script refuses python process without jarvis.py" ($stopCode -eq 1 -and $stillAlive) "$stopCode $stopOut"
+
+. (Join-Path $scriptsDir "jarvis-common.ps1")
+Write-HelperPidFile $pidFile $fake
+$pidLines = @(Get-Content -LiteralPath $pidFile)
+Check "pid file stores process start time" ($pidLines.Count -ge 2 -and $pidLines[0] -eq [string]$fake.Id -and $pidLines[1] -match "^\d{4}-") ($pidLines -join " | ")
+$wrongStart = @([string]$fake.Id, "2000-01-01T00:00:00.0000000Z")
+[IO.File]::WriteAllText($pidFile, ($wrongStart -join "`n"))
+Run-Dry
+Check "launcher rejects mismatched start time" ($dryCode -eq 0 -and $dryOut -match "start .*pythonw" -and $dryOut -notmatch "helper already running") $dryOut
+
+$fakeHelper = Start-Process -FilePath $pythonExe -ArgumentList '-c "import time; time.sleep(20) # jarvis.py"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-HelperPidFile $pidFile $fakeHelper
+Run-Dry
+Check "launcher recognizes jarvis.py helper" ($dryCode -eq 0 -and $dryOut -match "helper already running") $dryOut
+Stop-Process -Id $fake.Id -ErrorAction SilentlyContinue
+Stop-Process -Id $fakeHelper.Id -ErrorAction SilentlyContinue
 
 Write-Cfg
 [IO.File]::WriteAllText((Join-Path $scriptsDir "jarvis.pid"), [string]$PID)

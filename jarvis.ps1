@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. (Join-Path $PSScriptRoot 'jarvis-common.ps1')
 if (-not $Config) { $Config = Join-Path $root 'config.local.json' }
 
 function Fail([string]$message) {
@@ -46,15 +47,10 @@ $stdoutPath = Resolve-LocalPath $cfg.launcher_stdout 'jarvis.log'
 $stderrPath = Resolve-LocalPath $cfg.launcher_stderr 'jarvis.err.log'
 
 $obsRunning = @(Get-Process -Name obs64 -ErrorAction SilentlyContinue).Count -gt 0
-$helperRunning = $false
-if (Test-Path -LiteralPath $pidPath) {
-    $oldPid = 0
-    if ([int]::TryParse((Get-Content -LiteralPath $pidPath -Raw).Trim(), [ref]$oldPid)) {
-        $old = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-        if ($old -and $old.ProcessName -in @('pythonw', 'python')) { $helperRunning = $true }
-        elseif ($old) { Remove-Item -LiteralPath $pidPath -Force }
-    }
-    else { Remove-Item -LiteralPath $pidPath -Force }
+$entry = Read-HelperPidFile $pidPath
+$helperRunning = [bool]($entry -and (Get-HelperProcess -ProcessId $entry.Pid -ExpectedStart $entry.Started))
+if (-not $helperRunning -and (Test-Path -LiteralPath $pidPath)) {
+    Remove-Item -LiteralPath $pidPath -Force
 }
 
 if ($DryRun) {
@@ -76,7 +72,7 @@ if (-not $helperRunning) {
         -ArgumentList @('jarvis.py', '--wait-obs', [string]$wait) `
         -WorkingDirectory $root -WindowStyle Hidden `
         -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru
-    [IO.File]::WriteAllText($pidPath, [string]$proc.Id)
+    Write-HelperPidFile $pidPath $proc
     Write-Output "Helper started hidden (PID $($proc.Id))."
 }
 else { Write-Output "Helper already running; not starting a second copy." }

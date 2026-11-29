@@ -431,9 +431,16 @@ def main(argv: list[str] | None = None) -> int:
     global speech
     args = parse_args(argv)
     obs_cfg = obs_websocket_config()
-    host = args.host or os.environ.get("OBS_WS_HOST", "127.0.0.1")
-    port = args.port or int(os.environ.get("OBS_WS_PORT", obs_cfg.get("server_port", 4455)))
-    password = args.password or os.environ.get("OBS_WS_PASSWORD", obs_cfg.get("server_password"))
+    try:
+        host = args.host or os.environ.get("OBS_WS_HOST", "127.0.0.1")
+        port = args.port or int(os.environ.get("OBS_WS_PORT", obs_cfg.get("server_port", 4455)))
+        password = args.password or os.environ.get("OBS_WS_PASSWORD", obs_cfg.get("server_password"))
+    except Exception:
+        if not (args.status_json or args.stop_buffer):
+            raise
+        # Launcher modes emit only fixed, redacted outcomes. An unreachable
+        # endpoint gives the same answer as an OBS that is not running.
+        host, port, password = "127.0.0.1", 1, None
 
     if args.status_json:
         link = ObsLink(host, port, password, timeout=2.0)

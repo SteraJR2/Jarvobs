@@ -454,6 +454,34 @@ def test_stop_buffer_cli_redacts_errors() -> None:
           f"rc={rc} out={out!r}")
 
 
+def test_cli_modes_redact_malformed_port_env() -> None:
+    workdir = tempfile.mkdtemp(prefix="jarvis-port-env-")
+    for name in ("jarvis.py", "obs_ws.py"):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as src:
+            with open(os.path.join(workdir, name), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+    env = dict(os.environ, OBS_WS_PORT="notanumber")
+    script = os.path.join(workdir, "jarvis.py")
+    stop = subprocess.run(
+        [sys.executable, script, "--stop-buffer"],
+        capture_output=True, text=True, env=env, timeout=30, check=False,
+    )
+    status = subprocess.run(
+        [sys.executable, script, "--status-json"],
+        capture_output=True, text=True, env=env, timeout=30, check=False,
+    )
+    stop_clean = (stop.returncode == 1 and stop.stdout.strip() == "buffer stop unavailable"
+                  and "Traceback" not in stop.stderr
+                  and workdir not in stop.stdout + stop.stderr)
+    status_clean = (status.returncode == 0 and status.stdout.strip().startswith("{")
+                    and "Traceback" not in status.stderr
+                    and workdir not in status.stdout + status.stderr)
+    check("stop buffer redacts a malformed port in the environment", stop_clean,
+          f"rc={stop.returncode} out={stop.stdout!r} err={stop.stderr!r}")
+    check("status json redacts a malformed port in the environment", status_clean,
+          f"rc={status.returncode} out={status.stdout!r} err={status.stderr!r}")
+
+
 def test_status_json_reports_buffer_and_never_echoes_password() -> None:
     with MockOBS(buffer_active=True) as mock:
         out = run_main_capture([
@@ -565,6 +593,7 @@ if __name__ == "__main__":
     test_stop_buffer_skips_when_status_requests_unsupported()
     test_stop_buffer_times_out_without_hanging()
     test_stop_buffer_cli_redacts_errors()
+    test_cli_modes_redact_malformed_port_env()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

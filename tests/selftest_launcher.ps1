@@ -218,6 +218,31 @@ foreach ($procId in @($unownedQuit.Id, $bufferObs.Id, $recordObs.Id, $staleQuit.
     Stop-Process -Id $procId -ErrorAction SilentlyContinue
 }
 
+# Status aggregation emits only redacted boolean state.
+Copy-Item -LiteralPath (Join-Path $root "jarvis.py") -Destination (Join-Path $scriptsDir "jarvis.py") -Force
+Copy-Item -LiteralPath (Join-Path $root "jarvis-status.ps1") -Destination (Join-Path $scriptsDir "jarvis-status.ps1") -Force
+$fakePythonDir = Join-Path $tmp "fake-python"
+New-Item -ItemType Directory -Path $fakePythonDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $fakePythonDir "python.cmd"), "@echo off`necho {`"reachable`":true,`"replay_buffer_active`":true}")
+$oldPath = $env:PATH
+$env:PATH = "$fakePythonDir;$oldPath"
+Write-Cfg
+$statusOut = & (Join-Path $scriptsDir "jarvis-status.ps1") 2>&1 | Out-String
+$env:PATH = $oldPath
+$statusJson = ($statusOut.Trim() | ConvertFrom-Json)
+Check "status script reports all four states" (
+    $null -ne $statusJson.obsRunning -and $null -ne $statusJson.obsOwned -and
+    $null -ne $statusJson.helperRunning -and $statusJson.websocketReachable -eq $true -and
+    $statusJson.replayBufferActive -eq $true
+) $statusOut
+Check "status output contains no local paths" ($statusOut -notmatch [regex]::Escape($tmp) -and $statusOut -notmatch "config.local") $statusOut
+
+[IO.File]::WriteAllText((Join-Path $fakePythonDir "python.cmd"), "@echo off`necho PII_TOKEN $tmp")
+$env:PATH = "$fakePythonDir;$oldPath"
+$statusFailOut = & (Join-Path $scriptsDir "jarvis-status.ps1") 2>&1 | Out-String
+$env:PATH = $oldPath
+Check "status failure is redacted" ($statusFailOut -match "status unavailable" -and $statusFailOut -notmatch "PII_TOKEN" -and $statusFailOut -notmatch [regex]::Escape($tmp)) $statusFailOut
+
 for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $tmp); $i++) {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 200

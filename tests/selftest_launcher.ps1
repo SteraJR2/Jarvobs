@@ -116,6 +116,25 @@ Write-Cfg
 $out3 = & (Join-Path $scriptsDir "stop_jarvis.ps1") 2>&1 | Out-String
 Check "stop script finds PID beside its own script" ($out3 -match "not the helper") $out3
 
+$fakeObs = Start-Process -FilePath $pythonExe -ArgumentList '-c "import time; time.sleep(20)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+$ownerPid = Join-Path $tmp "owned.pid"
+Write-OwnedPidFile $ownerPid $fakeObs
+$ownerLines = @(Get-Content -LiteralPath $ownerPid)
+Check "owner file stores process start time" ($ownerLines.Count -eq 2 -and $ownerLines[0] -eq [string]$fakeObs.Id -and $ownerLines[1] -match "^\d{4}-") ($ownerLines -join " | ")
+
+Copy-Item -LiteralPath $pythonExe -Destination (Join-Path $tmp "obs64.exe") -Force
+$obsLike = Start-Process -FilePath (Join-Path $tmp "obs64.exe") -ArgumentList '-c "import time; time.sleep(20)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-OwnedPidFile $ownerPid $obsLike
+$owned = Get-OwnedProcess $ownerPid @("obs64")
+Check "owned process is verified" ($null -ne $owned -and $owned.Id -eq $obsLike.Id) ("owned=$owned")
+
+[IO.File]::WriteAllText($ownerPid, "$($obsLike.Id)`n2000-01-01T00:00:00.0000000Z")
+Check "mismatched start time is rejected" ($null -eq (Get-OwnedProcess $ownerPid @("obs64"))) "stale start accepted"
+Stop-Process -Id $fakeObs.Id -ErrorAction SilentlyContinue
+Stop-Process -Id $obsLike.Id -ErrorAction SilentlyContinue
+
 Remove-Item -LiteralPath $tmp -Recurse -Force
 if ($failed) { exit 1 }
 Write-Output "0 failures"

@@ -2,14 +2,16 @@
 # A PID alone is not an identity: Windows reuses PIDs, so we also store the
 # process start time and require the command line to mention jarvis.py.
 
-function Get-HelperProcess {
-    param([int]$ProcessId, [string]$ExpectedStart = $null)
+function Get-MatchingProcess {
+    param([int]$ProcessId, [string]$ExpectedStart, [string[]]$ProcessNames, [string]$CommandLinePattern)
 
     $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if (-not $proc -or $proc.ProcessName -notin @('pythonw', 'python')) { return $null }
+    if (-not $proc -or $proc.ProcessName -notin $ProcessNames) { return $null }
     try {
-        $info = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
-        if (-not $info -or $info.CommandLine -notmatch 'jarvis\.py') { return $null }
+        if ($CommandLinePattern) {
+            $info = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+            if (-not $info -or $info.CommandLine -notmatch $CommandLinePattern) { return $null }
+        }
         if ($ExpectedStart) {
             $when = [datetime]::Parse(
                 $ExpectedStart,
@@ -22,6 +24,22 @@ function Get-HelperProcess {
         return $null
     }
     return $proc
+}
+
+function Get-HelperProcess {
+    param([int]$ProcessId, [string]$ExpectedStart = $null)
+
+    return Get-MatchingProcess -ProcessId $ProcessId -ExpectedStart $ExpectedStart `
+        -ProcessNames @('pythonw', 'python') -CommandLinePattern 'jarvis\.py'
+}
+
+function Get-OwnedProcess {
+    param([string]$Path, [string[]]$ProcessNames, [string]$CommandLinePattern = $null)
+
+    $entry = Read-HelperPidFile -Path $Path
+    if (-not $entry) { return $null }
+    return Get-MatchingProcess -ProcessId $entry.Pid -ExpectedStart $entry.Started `
+        -ProcessNames $ProcessNames -CommandLinePattern $CommandLinePattern
 }
 
 function Resolve-LocalPath {
@@ -41,7 +59,12 @@ function Read-HelperPidFile {
     return @{ Pid = $number; Started = $started }
 }
 
-function Write-HelperPidFile {
+function Write-OwnedPidFile {
     param([string]$Path, $Process)
     [IO.File]::WriteAllText($Path, "$($Process.Id)`n$($Process.StartTime.ToString('o'))")
+}
+
+function Write-HelperPidFile {
+    param([string]$Path, $Process)
+    Write-OwnedPidFile -Path $Path -Process $Process
 }

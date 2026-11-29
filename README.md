@@ -139,8 +139,9 @@ local config is committed.
 Quit closes only the OBS instance this launcher started, verified by PID and
 start time in `obs.pid`. An OBS that was not started by this launcher is left
 running. If OBS ignores the close request, the launcher waits up to 10 seconds
-and asks before force-killing it. The `.bat` files remain available and keep
-their original behavior.
+and asks before force-killing it. If the helper PID belongs to another process,
+Quit leaves it untouched and reports a partial failure instead of claiming
+success. The `.bat` files remain available and keep their original behavior.
 
 The exe is **unsigned**; Windows SmartScreen may warn on first run.
 

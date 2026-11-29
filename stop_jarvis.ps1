@@ -47,11 +47,15 @@ else {
 
 if (-not $CloseObs) { exit $helperCode }
 
+# Exit 2 is reserved for "OBS needs force". A helper that could not be stopped
+# is a partial failure, so the UI must not claim success (exit 3).
+$quitCode = if ($helperCode -ne 0) { 3 } else { 0 }
+
 $owner = Get-OwnedProcess -Path $obsPidPath -ProcessNames @('obs64')
 if (-not $owner) {
     if (Test-Path -LiteralPath $obsPidPath) { Remove-Item -LiteralPath $obsPidPath -Force }
     Write-Output "OBS was not started by this launcher; left it running."
-    exit 0
+    exit $quitCode
 }
 
 if ($ForceObs) {
@@ -59,12 +63,12 @@ if ($ForceObs) {
     if (-not $verify) {
         if (Test-Path -LiteralPath $obsPidPath) { Remove-Item -LiteralPath $obsPidPath -Force }
         Write-Output "OBS was not started by this launcher; left it running."
-        exit 0
+        exit $quitCode
     }
     Stop-Process -Id $verify.Id -Force
     Remove-Item -LiteralPath $obsPidPath -Force
     Write-Output "OBS force-closed (PID $($verify.Id))."
-    exit 0
+    exit $quitCode
 }
 
 $owner.CloseMainWindow() | Out-Null
@@ -74,7 +78,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
     if (-not (Get-Process -Id $owner.Id -ErrorAction SilentlyContinue)) {
         Remove-Item -LiteralPath $obsPidPath -Force
         Write-Output "OBS closed gracefully (PID $($owner.Id))."
-        exit 0
+        exit $quitCode
     }
 }
 Write-Output "OBS did not close within 10 s (PID $($owner.Id))."

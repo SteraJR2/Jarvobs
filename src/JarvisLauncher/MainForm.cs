@@ -77,6 +77,7 @@ internal sealed class MainForm : Form
                 ? new[] { "-CloseObs", "-Config", config }
                 : new[] { "-Config", config };
             var result = await RunPowerShellAsync(script, args);
+            if (quit && result.ExitCode == 3) ShowPartialFailure();
             if (quit && result.ExitCode == 2)
             {
                 var answer = MessageBox.Show(
@@ -84,7 +85,9 @@ internal sealed class MainForm : Form
                     "Quit Jarvis + OBS", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer == DialogResult.Yes)
                 {
-                    await RunPowerShellAsync(script, "-CloseObs", "-ForceObs", "-Config", config);
+                    var forced = await RunPowerShellAsync(
+                        script, "-CloseObs", "-ForceObs", "-Config", config);
+                    if (forced.ExitCode == 3) ShowPartialFailure();
                 }
             }
         }
@@ -100,6 +103,10 @@ internal sealed class MainForm : Form
             await RefreshStatusAsync();
         }
     }
+
+    private static void ShowPartialFailure() => MessageBox.Show(
+        "Some components could not be stopped. Check the status line and try again.",
+        "Quit Jarvis + OBS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     private async Task RefreshStatusAsync()
     {

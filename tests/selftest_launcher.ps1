@@ -214,7 +214,36 @@ Start-Sleep -Milliseconds 300
 [IO.File]::WriteAllText($ownedPid, "$($staleQuit.Id)`n2000-01-01T00:00:00.0000000Z")
 $staleOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
 Check "stale owner file is ignored" ((@(Get-Process -Id $staleQuit.Id -ErrorAction SilentlyContinue).Count -eq 1) -and $staleOut -match "not started by this launcher" -and -not (Test-Path -LiteralPath $ownedPid)) $staleOut
-foreach ($procId in @($unownedQuit.Id, $bufferObs.Id, $recordObs.Id, $staleQuit.Id)) {
+# Quit must not report success when the helper PID belongs to another process.
+$foreignHelper = Start-Process -FilePath $pythonExe -ArgumentList '-c "import time; time.sleep(20)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-HelperPidFile $pidFile $foreignHelper
+$foreignObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+if (Test-Path -LiteralPath $ownedPid) { Remove-Item -LiteralPath $ownedPid -Force }
+$foreignOut = & $stopScript -CloseObs 2>&1 | Out-String
+$foreignCode = $LASTEXITCODE
+Check "quit reports helper failure instead of success" (
+    $foreignCode -eq 3 -and $foreignOut -match "not the helper" -and
+    (@(Get-Process -Id $foreignHelper.Id -ErrorAction SilentlyContinue).Count -eq 1) -and
+    (@(Get-Process -Id $foreignObs.Id -ErrorAction SilentlyContinue).Count -eq 1)
+) "$foreignCode $foreignOut"
+
+$forceForeignObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-OwnedPidFile $ownedPid $forceForeignObs
+$forceForeignOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
+$forceForeignCode = $LASTEXITCODE
+Wait-Process -Id $forceForeignObs.Id -Timeout 5 -ErrorAction SilentlyContinue
+Check "force quit reports helper failure after closing owned obs" (
+    $forceForeignCode -eq 3 -and $forceForeignOut -match "force-closed" -and
+    -not (Test-Path -LiteralPath $ownedPid) -and
+    (@(Get-Process -Id $forceForeignObs.Id -ErrorAction SilentlyContinue).Count -eq 0) -and
+    (@(Get-Process -Id $foreignHelper.Id -ErrorAction SilentlyContinue).Count -eq 1)
+) "$forceForeignCode $forceForeignOut"
+
+foreach ($procId in @($unownedQuit.Id, $bufferObs.Id, $recordObs.Id, $staleQuit.Id,
+                     $foreignHelper.Id, $foreignObs.Id, $forceForeignObs.Id)) {
     Stop-Process -Id $procId -ErrorAction SilentlyContinue
 }
 

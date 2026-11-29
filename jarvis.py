@@ -2,7 +2,8 @@
 
 Listens only while OBS's replay buffer is running, recognizes with a
 grammar-restricted Vosk model (so out-of-phrase speech becomes [unk]), fires at
-most once per cooldown, beeps, and logs everything it heard.
+most once per cooldown, beeps, and logs only matches, near-misses and decoys —
+never a full transcript of unrelated speech.
 
     python jarvis.py
     python jarvis.py --list-devices
@@ -60,27 +61,70 @@ class Decision(NamedTuple):
     phrase: str | None = None
     suppressed: bool = False
     remaining: float = 0.0
+    reason: str = "ignored"
 
 
-class Trigger:
-    """Phrase matching plus the cooldown that makes one phrase mean one clip."""
+class Recognition(NamedTuple):
+    """One finalized Vosk result: its words and the weakest word confidence."""
+    text: str
+    min_confidence: float = 1.0
 
-    def __init__(self, phrases: list[str], cooldown_seconds: float, clock=time.monotonic):
-        self.phrases = phrases
-        self.cooldown = cooldown_seconds
+
+class TwoStageTrigger:
+    """Wake word arms a short window; a command inside it saves one clip."""
+
+    def __init__(self, wake: str, command: str, command_window_seconds: float,
+                 cooldown_seconds: float, min_confidence: float,
+                 decoys: list[str] | None = None, clock=time.monotonic):
+        self.wake = normalize(wake)
+        self.command = normalize(command)
+        self.window = float(command_window_seconds)
+        self.cooldown = float(cooldown_seconds)
+        self.min_confidence = float(min_confidence)
+        self.decoys = decoys or []
         self._clock = clock
+        self._armed_at: float | None = None
         self._last: float | None = None
 
-    def feed(self, text: str) -> Decision:
-        phrase = find_phrase(text, self.phrases)
-        if phrase is None:
-            return Decision(matched=False)
-        now = self._clock()
+    @staticmethod
+    def contains(words: list[str], phrase: list[str]) -> bool:
+        return bool(phrase) and any(
+            words[i:i + len(phrase)] == phrase for i in range(len(words) - len(phrase) + 1)
+        )
+
+    def feed(self, recognition: Recognition, now: float | None = None) -> Decision:
+        now = self._clock() if now is None else now
+        words = normalize(recognition.text)
+        decoy = find_phrase(recognition.text, self.decoys)
+        if decoy:
+            self._armed_at = None
+            return Decision(False, phrase=decoy, reason="decoy")
+        if not words or words == normalize("[unk]"):
+            self._armed_at = None
+            return Decision(False, reason="ignored")
+        if recognition.min_confidence < self.min_confidence:
+            self._armed_at = None
+            return Decision(False, reason="near-miss")
+
+        has_wake = self.contains(words, self.wake)
+        has_command = self.contains(words, self.command)
+        in_window = self._armed_at is not None and now - self._armed_at <= self.window
+        paired = has_wake and has_command and words.index(self.wake[0]) < words.index(self.command[0])
+
+        if not (paired or (has_command and in_window)):
+            if has_wake:
+                self._armed_at = now
+                return Decision(False, reason="wake")
+            self._armed_at = None
+            return Decision(False, reason="near-miss" if has_command else "ignored")
+
+        self._armed_at = None
+        phrase = f"{' '.join(self.wake)} {' '.join(self.command)}"
         if self._last is not None and now - self._last < self.cooldown:
-            return Decision(matched=True, phrase=phrase, suppressed=True,
-                            remaining=self.cooldown - (now - self._last))
+            return Decision(True, phrase, suppressed=True,
+                            remaining=self.cooldown - (now - self._last), reason="cooldown")
         self._last = now
-        return Decision(matched=True, phrase=phrase)
+        return Decision(True, phrase, reason="fire")
 
 
 # -- OBS ---------------------------------------------------------------------
@@ -194,8 +238,9 @@ class HeardLog:
         self.path = path
         os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
 
-    def write(self, heard: str, result: str) -> None:
-        line = f"{datetime.now():%Y-%m-%d %H:%M:%S}\theard={heard!r}\tresult={result}\n"
+    def write(self, heard: str, result: str, confidence: float | None = None) -> None:
+        conf = "" if confidence is None else f"\tconf={confidence:.2f}"
+        line = f"{datetime.now():%Y-%m-%d %H:%M:%S}\theard={heard!r}\tresult={result}{conf}\n"
         try:
             with open(self.path, "a", encoding="utf-8") as fh:
                 fh.write(line)
@@ -230,6 +275,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--device", help="input device index or part of its name")
     parser.add_argument("--list-devices", action="store_true")
     parser.add_argument("--no-partials", action="store_true")
+    parser.add_argument("--debug", action="store_true",
+                        help="print every finalized recognition with confidences (console only)")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--password", default=None)
@@ -258,23 +305,30 @@ def main(argv: list[str] | None = None) -> int:
         model_path = os.path.join(ROOT, model_path)
 
     phrase = config.get("phrase") or "gennaro clippa"
-    trigger_phrases = config.get("trigger") or [phrase]
+    wake = config.get("wake_word") or "gennaro"
+    command = config.get("command") or "clip"
+    window = float(config.get("command_window_seconds", 3))
+    threshold = float(config.get("min_confidence", 0.5))
+    trigger_phrases = config.get("trigger") or [f"{wake} {command}"]
     decoys = config.get("decoys") or []
     # Decoys are decoded but never fire: they give the grammar an honest path for
     # lookalike phrases instead of forcing every input onto the trigger words.
-    grammar = config.get("grammar") or (trigger_phrases + decoys)
+    grammar = config.get("grammar") or list(dict.fromkeys(
+        [wake, command, f"{wake} {command}", *trigger_phrases, *decoys]
+    ))
     cooldown = args.cooldown if args.cooldown is not None else float(config.get("cooldown_seconds", 10))
     log_path = config.get("log_path") or os.path.join(ROOT, "heard.log")
     if not os.path.isabs(log_path):
         log_path = os.path.join(ROOT, log_path)
 
     link = ObsLink(host, port, password)
-    trigger = Trigger(trigger_phrases, cooldown)
+    trigger = TwoStageTrigger(wake, command, window, cooldown, threshold, decoys)
     heard_log = HeardLog(log_path)
 
     print(f"OBS       : {host}:{port}")
     print(f"Model     : {os.path.basename(model_path)}")
-    print(f"Trigger   : \"{phrase}\"  (fires on: {', '.join(trigger_phrases)})")
+    print(f"Trigger   : \"{phrase}\"  (wake: {wake!r}, command: {command!r} within {window:g}s)")
+    print(f"Confidence: min {threshold:g}")
     if decoys:
         print(f"Decoys    : {', '.join(decoys)}  (decoded, never fired)")
     print(f"Cooldown  : {cooldown:g} s")
@@ -291,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Loading model...", end="", flush=True)
         model = speech.load_model(model_path)
         recognizer = speech.make_recognizer(model, grammar)
+        recognizer.SetWords(True)  # word confidences drive the threshold
         print(" ready.")
     except speech.SpeechError as exc:
         print(f"\nError: {exc}")
@@ -362,31 +417,51 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if recognizer.AcceptWaveform(pcm):
-                text = speech.result_text(recognizer.Result())
+                data = json.loads(recognizer.Result())
+                text = data.get("text", "").strip()
+                result_words = data.get("result", [])
+                confidence = min(
+                    (float(word.get("conf", 1.0)) for word in result_words), default=1.0
+                )
+                decision = trigger.feed(Recognition(text, confidence))
                 clear_status()
-                if not text or text == "[unk]":
+                if args.debug:
+                    wdesc = ", ".join(
+                        f"{word.get('word')}:{word.get('conf', 0):.2f}" for word in result_words
+                    )
+                    print(f"[debug] heard={text!r} min_conf={confidence:.2f} "
+                          f"[{wdesc}] -> {decision.reason}")
+                if decision.reason == "ignored":
                     continue
-                decision = trigger.feed(text)
+
+                stamp = f"[{datetime.now():%H:%M:%S}]"
+                if decision.reason == "wake":
+                    print(f"{stamp} \"{text}\"  (wake - say {command!r})")
+                    heard_log.write(text, "near-miss wake", confidence)
+                    continue
                 if not decision.matched:
-                    decoy = find_phrase(text, decoys)
-                    note = f"  (decoy: {decoy})" if decoy else ""
-                    print(f"[{datetime.now():%H:%M:%S}] \"{text}\"{note}")
-                    heard_log.write(text, f"decoy {decoy}" if decoy else "not a trigger")
-                elif decision.suppressed:
-                    print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  (cooldown, {decision.remaining:.0f}s left)")
-                    heard_log.write(text, f"cooldown {decision.remaining:.0f}s left")
+                    note = (f"  (decoy: {decision.phrase})" if decision.reason == "decoy"
+                            else "  (near-miss)")
+                    print(f"{stamp} \"{text}\"{note}")
+                    reason = (f"decoy {decision.phrase}" if decision.reason == "decoy"
+                              else "near-miss low confidence or incomplete")
+                    heard_log.write(text, reason, confidence)
+                    continue
+                if decision.suppressed:
+                    print(f"{stamp} \"{text}\"  (cooldown, {decision.remaining:.0f}s left)")
+                    heard_log.write(text, f"cooldown {decision.remaining:.0f}s left", confidence)
                 else:
                     started = time.monotonic()
                     try:
                         link.save()
                     except OBSWebSocketError as exc:
-                        print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  -> save FAILED: {exc}")
-                        heard_log.write(text, f"save failed: {exc}")
+                        print(f"{stamp} \"{text}\"  -> save FAILED: {exc}")
+                        heard_log.write(text, f"save failed: {exc}", confidence)
                         beep(False)
                     else:
                         took = time.monotonic() - started
-                        print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  -> clip saved ({took:.1f}s)")
-                        heard_log.write(text, "saved")
+                        print(f"{stamp} \"{text}\"  -> clip saved ({took:.1f}s)")
+                        heard_log.write(text, "saved", confidence)
                         beep(True)
             elif not args.no_partials:
                 show_status(level, speech.partial_text(recognizer.PartialResult()))

@@ -88,16 +88,74 @@ def test_wait_for_obs_gives_up_at_deadline() -> None:
     check("wait_for_obs times out when OBS is absent", ok is False)
 
 
+def new_trigger(clock: Clock, decoys: list[str] | None = None) -> jarvis.TwoStageTrigger:
+    return jarvis.TwoStageTrigger("gennaro", "clip", 3.0, 10, 0.5,
+                                  decoys or [], clock=clock)
+
+
+def rec(text: str, conf: float = 1.0) -> jarvis.Recognition:
+    return jarvis.Recognition(text, conf)
+
+
+def test_two_stage_wake_then_command() -> None:
+    clock = Clock()
+    trigger = new_trigger(clock)
+    wake = trigger.feed(rec("gennaro"))
+    clock.now += 1
+    command = trigger.feed(rec("clip"))
+    check("wake then command within 3 s fires",
+          not wake.matched and command.matched and command.reason == "fire",
+          f"{wake} {command}")
+
+
+def test_two_stage_window_expires() -> None:
+    clock = Clock()
+    trigger = new_trigger(clock)
+    trigger.feed(rec("gennaro"))
+    clock.now += 4
+    late = trigger.feed(rec("clip"))
+    check("command after 3 s does not fire",
+          not late.matched and late.reason == "near-miss", repr(late))
+
+
+def test_single_final_with_both_words() -> None:
+    trigger = new_trigger(Clock())
+    decision = trigger.feed(rec("gennaro clip"))
+    check("one final with wake and command fires",
+          decision.matched and decision.reason == "fire", repr(decision))
+
+
+def test_decoy_never_fires() -> None:
+    trigger = new_trigger(Clock(), ["jarvis clip", "jarvis clip that"])
+    decision = trigger.feed(rec("jarvis clip that"))
+    check("decoy never fires",
+          not decision.matched and decision.reason == "decoy", repr(decision))
+
+
+def test_unknown_words_are_not_logged() -> None:
+    trigger = new_trigger(Clock())
+    decision = trigger.feed(rec("[unk]", 0.3))
+    check("unrelated unknown speech is ignored, not a near-miss",
+          decision.reason == "ignored", repr(decision))
+
+
+def test_low_confidence_does_not_fire() -> None:
+    trigger = new_trigger(Clock())
+    decision = trigger.feed(rec("gennaro clip", 0.2))
+    check("low confidence does not fire",
+          not decision.matched and decision.reason == "near-miss", repr(decision))
+
+
 def test_cooldown() -> None:
     clock = Clock()
-    trigger = jarvis.Trigger(["gennaro clip"], 10, clock=clock)
+    trigger = new_trigger(clock)
 
-    first = trigger.feed("gennaro clip")
+    first = trigger.feed(rec("gennaro clip"))
     clock.now += 5
-    second = trigger.feed("gennaro clip")
+    second = trigger.feed(rec("gennaro clip"))
     clock.now += 6  # 11 s after the first
-    third = trigger.feed("gennaro clip")
-    other = trigger.feed("buongiorno")
+    third = trigger.feed(rec("gennaro clip"))
+    other = trigger.feed(rec("buongiorno"))
 
     ok = (
         first.matched and not first.suppressed
@@ -137,6 +195,10 @@ def write_config(path: str, log_path: str, cooldown: float = 10,
         "model_path": os.path.join(ROOT, "models", "vosk-model-small-it-0.22"),
         "language": "it",
         "phrase": "gennaro clippa",
+        "wake_word": "gennaro",
+        "command": "clip",
+        "command_window_seconds": 3,
+        "min_confidence": 0.5,
         "trigger": trigger if trigger is not None else ["gennaro clip"],
         "decoys": decoys if decoys is not None else ["jarvis clip", "jarvis clip that"],
         "cooldown_seconds": cooldown,
@@ -147,7 +209,8 @@ def write_config(path: str, log_path: str, cooldown: float = 10,
         json.dump(config, fh)
 
 
-def run_wav(wav: str, repeats: int = 1, buffer_active: bool = True) -> tuple[int, MockOBS, str]:
+def run_wav(wav: str, repeats: int = 1, buffer_active: bool = True,
+            extra_args: list[str] | None = None) -> tuple[int, MockOBS, str]:
     workdir = tempfile.mkdtemp(prefix="jarvis-test-")
     config_path = os.path.join(workdir, "config.json")
     log_path = os.path.join(workdir, "heard.log")
@@ -156,6 +219,7 @@ def run_wav(wav: str, repeats: int = 1, buffer_active: bool = True) -> tuple[int
         rc = jarvis.main([
             "--config", config_path, "--wav", wav, "--wav-repeat", str(repeats),
             "--port", str(mock.port), "--password", PASSWORD, "--no-partials",
+            *(extra_args or []),
         ])
     log = open(log_path, encoding="utf-8").read() if os.path.exists(log_path) else ""
     return rc, mock, log
@@ -177,6 +241,23 @@ def test_lookalike_is_not_a_trigger() -> None:
           f"rc={rc} saves={saves} requests={mock.requests} log={log!r}")
 
 
+def test_log_includes_confidence() -> None:
+    path = os.path.join(tempfile.mkdtemp(prefix="jarvis-log-"), "heard.log")
+    log = jarvis.HeardLog(path)
+    log.write("gennaro", "near-miss wake", 0.82)
+    with open(path, encoding="utf-8") as fh:
+        content = fh.read()
+    check("persistent log records confidence", "conf=0.82" in content, repr(content))
+
+
+def test_debug_log_has_no_full_transcript() -> None:
+    wav = ensure_tts("ciao come stai oggi", "Microsoft Elsa Desktop", "tts-unrelated.wav")
+    rc, _, log = run_wav(wav, extra_args=["--debug"])
+    lowered = log.lower()
+    ok = rc == 0 and "ciao" not in lowered and "stai" not in lowered and "oggi" not in lowered
+    check("debug mode does not log unrelated speech", ok, f"rc={rc} log={log!r}")
+
+
 def test_buffer_inactive() -> None:
     rc, mock, _ = run_wav(gennaro_wav(), buffer_active=False)
     ok = rc == 0 and "SaveReplayBuffer" not in mock.requests
@@ -188,9 +269,17 @@ if __name__ == "__main__":
     test_local_config_overlay()
     test_wait_for_obs_returns_when_server_is_up()
     test_wait_for_obs_gives_up_at_deadline()
+    test_two_stage_wake_then_command()
+    test_two_stage_window_expires()
+    test_single_final_with_both_words()
+    test_decoy_never_fires()
+    test_unknown_words_are_not_logged()
+    test_low_confidence_does_not_fire()
     test_cooldown()
     test_end_to_end()
     test_lookalike_is_not_a_trigger()
+    test_log_includes_confidence()
+    test_debug_log_has_no_full_transcript()
     test_buffer_inactive()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")

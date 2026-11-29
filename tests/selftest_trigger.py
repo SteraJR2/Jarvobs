@@ -11,6 +11,8 @@ import os
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -385,6 +387,33 @@ def test_committed_config_enables_both_wakes() -> None:
           all(p in grammar for p in wanted), str(grammar))
 
 
+def run_main_capture(argv: list[str]) -> str:
+    buffer = StringIO()
+    with redirect_stdout(buffer):
+        jarvis.main(argv)
+    return buffer.getvalue()
+
+
+def test_status_json_reports_buffer_and_never_echoes_password() -> None:
+    with MockOBS(buffer_active=True) as mock:
+        out = run_main_capture([
+            "--status-json", "--port", str(mock.port), "--password", PASSWORD,
+            "--no-partials",
+        ])
+    data = json.loads(out)
+    check("status json sees reachable OBS with active buffer",
+          data.get("reachable") is True and data.get("replay_buffer_active") is True, out)
+    check("status json hides password", PASSWORD not in out and mock.port > 0, out)
+
+
+def test_status_json_is_read_only_and_handles_unreachable() -> None:
+    out = run_main_capture(["--status-json", "--port", "1", "--no-partials"])
+    data = json.loads(out)
+    check("status json reports unreachable without starting a buffer",
+          data.get("reachable") is False and data.get("replay_buffer_active") is None, out)
+    check("status json does not start replay buffer", "StartReplayBuffer" not in out, out)
+
+
 if __name__ == "__main__":
     test_matching()
     test_local_config_overlay()
@@ -414,6 +443,8 @@ if __name__ == "__main__":
     test_debug_log_has_no_full_transcript()
     test_buffer_inactive()
     test_committed_config_enables_both_wakes()
+    test_status_json_reports_buffer_and_never_echoes_password()
+    test_status_json_is_read_only_and_handles_unreachable()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

@@ -192,6 +192,17 @@ class ObsLink:
             self._drop(exc)
             return None
 
+    def status(self) -> dict[str, bool | None]:
+        """Read-only probe for the launcher UI; never starts the replay buffer."""
+        if not self._connect():
+            return {"reachable": False, "replay_buffer_active": None}
+        try:
+            state = self.client.request("GetReplayBufferStatus", timeout=1.5)
+        except OBSWebSocketError as exc:
+            self._drop(exc)
+            return {"reachable": False, "replay_buffer_active": None}
+        return {"reachable": True, "replay_buffer_active": bool(state.get("outputActive"))}
+
     def ensure_active(self) -> str:
         """Start the replay buffer if OBS left it stopped.
 
@@ -362,6 +373,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", help="Vosk model directory")
     parser.add_argument("--device", help="input device index or part of its name")
     parser.add_argument("--list-devices", action="store_true")
+    parser.add_argument("--status-json", action="store_true",
+                        help="print read-only OBS state as one compact JSON line")
     parser.add_argument("--no-partials", action="store_true")
     parser.add_argument("--debug", action="store_true",
                         help="print every finalized recognition with confidences (console only)")
@@ -382,11 +395,25 @@ def main(argv: list[str] | None = None) -> int:
         speech.list_devices()
         return 0
 
-    config = load_config(args.config)
     obs_cfg = obs_websocket_config()
     host = args.host or os.environ.get("OBS_WS_HOST", "127.0.0.1")
     port = args.port or int(os.environ.get("OBS_WS_PORT", obs_cfg.get("server_port", 4455)))
     password = args.password or os.environ.get("OBS_WS_PASSWORD", obs_cfg.get("server_password"))
+
+    if args.status_json:
+        link = ObsLink(host, port, password, timeout=2.0)
+        try:
+            data = link.status()
+        except Exception:
+            # Never let a raw exception (which may contain a path or password)
+            # reach the launcher. Report only the two boolean facts.
+            data = {"reachable": False, "replay_buffer_active": None}
+        finally:
+            link.close()
+        print(json.dumps(data, separators=(",", ":")))
+        return 0
+
+    config = load_config(args.config)
 
     model_path = args.model or config.get("model_path") or "models/vosk-model-small-it-0.22"
     if not os.path.isabs(model_path):

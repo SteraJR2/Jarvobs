@@ -13,12 +13,6 @@ function Fail([string]$message) {
     exit 1
 }
 
-function Resolve-LocalPath([string]$value, [string]$fallback) {
-    if (-not $value) { $value = $fallback }
-    if ([IO.Path]::IsPathRooted($value)) { return $value }
-    return Join-Path $root $value
-}
-
 if (-not (Test-Path -LiteralPath $Config)) {
     Fail "Missing $Config. Copy config.example.json to config.local.json and fill in your paths."
 }

@@ -24,6 +24,13 @@ function Get-HelperProcess {
     return $proc
 }
 
+function Resolve-LocalPath {
+    param([string]$Value, [string]$Fallback)
+    if (-not $Value) { $Value = $Fallback }
+    if ([IO.Path]::IsPathRooted($Value)) { return $Value }
+    return Join-Path $root $Value
+}
+
 function Read-HelperPidFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }

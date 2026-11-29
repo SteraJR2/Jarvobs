@@ -228,6 +228,7 @@ python tests\selftest_ws.py          # obs-websocket client, no OBS needed
 python tests\selftest_trigger.py     # matcher, cooldown, fake-OBS wav runs
 python tests\selftest_skip_handling.py   # fresh-clone skips when models/ is absent
 python tests\selftest_model_error.py     # missing-model error names the model
+python tests\selftest_confidence.py      # fallback threshold matches config.json
 powershell -ExecutionPolicy Bypass -File tests\selftest_launcher.ps1
 ```
 

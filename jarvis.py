@@ -494,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     wakes = string_list(config.get("wake_word") or "gennaro", "wake_word")
     command = config.get("command") or "clip"
     window = config_number(config, "command_window_seconds", 3, 0.1, 60)
-    threshold = config_number(config, "min_confidence", 0.5, 0.0, 1.0)
+    threshold = config_number(config, "min_confidence", 0.7, 0.0, 1.0)
     trigger_phrases = config.get("trigger") or [f"{w} {command}" for w in wakes]
     decoys = config.get("decoys") or []
     # Decoys are decoded but never fire: they give the grammar an honest path for

@@ -326,7 +326,7 @@ def write_config(path: str, log_path: str, cooldown: float = 10,
         "wake_word": ["gennaro", "jarvis"],
         "command": "clip",
         "command_window_seconds": 3,
-        "min_confidence": 0.5,
+        "min_confidence": 0.7,  # shipped config.json value; wav tests use it too
         "trigger": (trigger if trigger is not None
                     else ["gennaro clip", "jarvis clip", "jarvis clip that"]),
         "decoys": decoys if decoys is not None else ["service clip"],

@@ -24,8 +24,10 @@ cooldown suppressions and near-misses, each with its confidence.
 2. In **Settings → Output → Replay Buffer**, set the buffer duration/size and the
    recording format. Clips go to whatever folder OBS is configured to use.
 3. `jarvis.bat` starts OBS with `--startreplaybuffer`, so the buffer starts with
-   it. If OBS is already running, the launcher leaves it alone and you must
-   start the replay buffer yourself.
+   it. If OBS is already running, the launcher leaves it alone; the helper then
+   checks `GetReplayBufferStatus` over obs-websocket and calls
+   `StartReplayBuffer` if it is stopped. That auto-start is printed to the
+   console and recorded in `heard.log` as `result=replay buffer auto-started`.
 
 ## Setup
 
@@ -43,13 +45,18 @@ Edit `config.local.json` and fill in your own paths:
 | `obs_workdir` | Its folder (`bin\64bit`); OBS must start from there |
 | `pythonw` | Full path to `pythonw.exe` (hidden, no console) |
 | `clip_dir` | Your replay-buffer folder, for reference only |
-| `launcher_stdout` / `launcher_stderr` | Where the hidden helper's output goes |
+| `launcher_stdout` / `launcher_stderr` | `.log` files for the hidden helper's output |
 | `pid_path` | PID file used by `stop_jarvis.bat` |
-| `obs_wait_seconds` | How long to wait for the websocket server (default 60) |
+| `obs_wait_seconds` | Integer 5-300 seconds to wait for the websocket server (default 60) |
 | `device` | Microphone index or name substring; `null` means system default |
 
-`config.local.json` is untracked. Never put the websocket password in a tracked
-file; the app reads it from OBS's config or `OBS_WS_PASSWORD`.
+`config.local.json` is untracked. Paths may contain spaces; an absolute
+`pid_path` is used as-is. The launcher rejects a non-integer or out-of-range
+`obs_wait_seconds` and any stdout/stderr name not ending in `.log`, so bad
+values cannot inject extra arguments or create a tracked transcript.
+
+Never put the websocket password in a tracked file; the app reads it from OBS's
+config or `OBS_WS_PASSWORD` and redacts it from error lines and logs.
 
 ### Download the speech model
 
@@ -84,9 +91,19 @@ jarvis.bat          # starts OBS with --startreplaybuffer + hidden helper
 stop_jarvis.bat     # stops only the helper, leaves OBS running
 ```
 
-The launcher refuses to start a second OBS or a second helper. The helper waits
-up to 60 seconds for the websocket server, then keeps retrying while listening.
-Its console output goes to the files named in `config.local.json`.
+`jarvis.bat` is a one-line wrapper that runs
+`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0jarvis.ps1" %*`.
+`-ExecutionPolicy Bypass` applies only to that PowerShell process so the local
+script can run even if the machine blocks unsigned scripts; nothing is installed
+or changed permanently. `stop_jarvis.bat` uses the same invocation for
+`stop_jarvis.ps1` and accepts no arguments.
+
+The launcher refuses to start a second OBS or a second helper. A PID file is
+only trusted when the process is still Python, its command line contains
+`jarvis.py`, and its start time matches the file; `stop_jarvis.bat` applies the
+same check before stopping anything and never touches OBS. The helper waits up
+to 60 seconds for the websocket server, then keeps retrying while listening.
+Its console output goes to the `.log` files named in `config.local.json`.
 
 For interactive use or debugging:
 
@@ -116,6 +133,17 @@ The Italian small model has no word "clippa"; it decodes "gennaro clippa" as
 `gennaro clip`. That is why the trigger words differ from the phrase you say.
 Grammar-constrained decoding limits the recognizer to the wake word, command,
 and decoys; everything else becomes `[unk]` and is discarded.
+
+**Saying "jarvis clip" will not save a clip.** `jarvis clip`, `jarvis clip that`
+and `service clip` are listed in `decoys`: they were the old trigger and are
+now deliberately decoded but ignored. Use "gennaro clippa" instead. If you see
+`heard='jarvis clip' result=decoy jarvis clip` in `heard.log`, the system is
+working as configured.
+
+`config.json` is tracked and holds these portable defaults; `config.example.json`
+is only a template for the untracked local paths. Design notes in
+`docs/superpowers/` are kept in the repository as documentation and contain no
+machine-specific paths or credentials.
 
 ## Tune false triggers
 
@@ -156,8 +184,10 @@ powershell -ExecutionPolicy Bypass -File tests\selftest_launcher.ps1
 
 - **"OBS not reachable yet"** — the WebSocket server is off, the port/password
   is wrong, or OBS is still starting. The helper retries automatically.
-- **No clips saved** — make sure the replay buffer is running; the helper only
-  listens while it is. Check the Output settings and the clip folder.
+- **No clips saved** — the helper starts the replay buffer once at startup if
+  OBS left it stopped; if it stops later, restart it in OBS. The helper only
+  listens while it is active. Also check that you said "gennaro clippa", not
+  "jarvis clip" (see above), and check the Output settings and clip folder.
 - **Wrong microphone** — run `python jarvis.py --list-devices` and set `device`
   in `config.local.json`.
 - **"(audio overflow)"** — the CPU is overloaded; close other CPU-heavy tasks.

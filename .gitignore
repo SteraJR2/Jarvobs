@@ -15,9 +15,14 @@ bin/
 obj/
 publish/
 
+# Release artifacts (built locally; never committed)
+dist/
+*.zip
+*.sha256
+release-scan-terms.local.txt
+
 # Downloaded speech models (Apache 2.0, re-download after clone)
 models/
-*.zip
 
 # Python / node caches and virtual environments
 __pycache__/

@@ -101,6 +101,18 @@ Check("capture runner still captures status output",
       captureReturned && captureTask.Result.ExitCode == 0 &&
       captureTask.Result.Stdout.Contains("\"ok\":true"), $"returned={captureReturned}");
 
+string? repoRoot = RootFinder.FindRoot(AppContext.BaseDirectory, 10);
+string iconPath = repoRoot is null ? "" : Path.Combine(repoRoot, "src", "JarvisLauncher", "jarvis.ico");
+byte[]? iconBytes = File.Exists(iconPath) ? File.ReadAllBytes(iconPath) : null;
+int[] iconWidths = { 16, 24, 32, 48, 0 };  // 256 px is encoded as width byte 0
+bool iconHeaderOk = iconBytes is not null && iconBytes.Length > 86 &&
+    iconBytes[0] == 0 && iconBytes[1] == 0 && iconBytes[2] == 1 && iconBytes[3] == 0 &&
+    iconBytes[4] == 5 && iconBytes[5] == 0;
+bool iconSizesOk = iconBytes is not null &&
+    iconWidths.Select((width, i) => iconBytes[6 + i * 16] == (byte)width).All(ok => ok);
+Check("blue circle icon has the five required sizes", iconHeaderOk && iconSizesOk,
+      iconBytes is null ? "jarvis.ico missing" : $"bytes={iconBytes.Length}");
+
 foreach (string dir in new[] { root, scriptOnly, localOnly })
 {
     try { Directory.Delete(dir, true); }

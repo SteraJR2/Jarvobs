@@ -19,6 +19,15 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "Jarvis + OBS";
+        try
+        {
+            Icon? appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (appIcon is not null) Icon = appIcon;
+        }
+        catch (Exception)
+        {
+            // The icon is cosmetic; the window still works without it.
+        }
         ClientSize = new Size(440, 180);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;

@@ -57,20 +57,45 @@ try {
         throw "Archive file list differs from allowlist: $($names -join ', ')"
     }
 
+    # Two known-benign generic strings ship with the runtime: bare "AppData"
+    # resource names inside the exe and a public contact address in Microsoft's
+    # third-party notice. User-supplied terms are never exempt, and real path
+    # patterns ([A-Z]:\Users\) are still checked in every file.
+    $benign = @(
+        @{ File = 'JarvisLauncher.exe'; Pattern = 'AppData' },
+        @{ File = 'DOTNET-THIRD-PARTY-NOTICES.txt'; Pattern = '@gmail' }
+    )
+    $generic = @(
+        @{ Pattern = '[A-Z]:\\Users\\'; Regex = $true },
+        @{ Pattern = 'AppData'; Regex = $false },
+        @{ Pattern = '@gmail'; Regex = $false },
+        @{ Pattern = '@users.noreply'; Regex = $false }
+    )
     $leakTotal = 0
     foreach ($file in Get-ChildItem -LiteralPath $extract -Recurse -File) {
+        $relative = $file.FullName.Substring($extract.Length + 1)
         $bytes = [IO.File]::ReadAllBytes($file.FullName)
         $count = 0
         foreach ($text in @([Text.Encoding]::ASCII.GetString($bytes),
                             [Text.Encoding]::Unicode.GetString($bytes))) {
-            $count += [regex]::Matches($text, '[A-Z]:\\Users\\').Count
-            $count += Count-Literal $text 'AppData' $false
-            $count += Count-Literal $text '@gmail' $false
-            $count += Count-Literal $text '@users.noreply' $false
+            foreach ($pattern in $generic) {
+                $exempt = $false
+                foreach ($entry in $benign) {
+                    if ($entry.File -eq $relative -and $entry.Pattern -eq $pattern.Pattern) {
+                        $exempt = $true
+                    }
+                }
+                if ($exempt) { continue }
+                if ($pattern.Regex) {
+                    $count += [regex]::Matches($text, $pattern.Pattern).Count
+                }
+                else {
+                    $count += Count-Literal $text $pattern.Pattern $false
+                }
+            }
             foreach ($term in $terms) { $count += Count-Literal $text $term }
         }
         if ($count -gt 0) {
-            $relative = $file.FullName.Substring($extract.Length + 1)
             Write-Output "LEAK  $relative  matches=$count"
             $leakTotal += $count
         }

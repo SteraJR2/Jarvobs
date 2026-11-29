@@ -56,7 +56,12 @@ function New-Zip([string]$Folder, [string]$Secret) {
             Copy-Item -LiteralPath (Join-Path $root $name) -Destination $target
         }
         elseif ($name -eq 'JarvisLauncher.exe') {
-            [IO.File]::WriteAllBytes($target, [Text.Encoding]::Unicode.GetBytes("binary marker $Secret"))
+            $ascii = [Text.Encoding]::ASCII.GetBytes("binary marker $Secret AppData")
+            $utf16 = [Text.Encoding]::Unicode.GetBytes("binary marker $Secret")
+            [IO.File]::WriteAllBytes($target, ($ascii + $utf16))
+        }
+        elseif ($name -eq 'DOTNET-THIRD-PARTY-NOTICES.txt') {
+            Set-Content -LiteralPath $target -Value 'synthetic notice contact synthetic@gmail.com'
         }
         else {
             Set-Content -LiteralPath $target -Value 'synthetic release file'
@@ -68,6 +73,15 @@ function New-Zip([string]$Folder, [string]$Secret) {
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     Set-Content -LiteralPath "$zip.sha256" -Value $hash -Encoding ASCII
     return $zip
+}
+
+function Update-Zip([string]$Folder, [string]$ZipName) {
+    $zipPath = Join-Path $Folder $ZipName
+    Remove-Item -LiteralPath $zipPath -Force
+    [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $Folder 'stage'), $zipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Set-Content -LiteralPath "$zipPath.sha256" -Value ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash)
+    return $zipPath
 }
 
 if (-not (Test-Path -LiteralPath $script)) {
@@ -85,6 +99,28 @@ try {
     Check 'good zip passes with spaced extraction and smoke test' `
         ($good.Code -eq 0 -and $good.Text -match 'space' -and $good.Text -match 'smoke') `
         "code=$($good.Code) tail=$($good.Text.Substring([Math]::Max(0, $good.Text.Length - 200)))"
+
+    $pathFolder = Join-Path $work 'pathleak'
+    New-Item -ItemType Directory -Path $pathFolder | Out-Null
+    $pathZip = New-Zip $pathFolder $token
+    [IO.File]::WriteAllBytes((Join-Path (Join-Path $pathFolder 'stage') 'JarvisLauncher.exe'),
+        [Text.Encoding]::ASCII.GetBytes('C:\Users\SyntheticUser\AppData\Local\marker'))
+    $pathZip = Update-Zip $pathFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $pathRun = Invoke-Verify $pathZip ''
+    Check 'personal path in the exe binary is still detected' `
+        ($pathRun.Code -ne 0 -and $pathRun.Text -match 'JarvisLauncher.exe') `
+        "code=$($pathRun.Code)"
+
+    $mailFolder = Join-Path $work 'mailleak'
+    New-Item -ItemType Directory -Path $mailFolder | Out-Null
+    $mailZip = New-Zip $mailFolder $token
+    Set-Content -LiteralPath (Join-Path (Join-Path $mailFolder 'stage') 'BUILD_INFO.txt') `
+        -Value 'owner synthetic@gmail.com'
+    $mailZip = Update-Zip $mailFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $mailRun = Invoke-Verify $mailZip ''
+    Check 'gmail address in a non-notice file is still detected' `
+        ($mailRun.Code -ne 0 -and $mailRun.Text -match 'BUILD_INFO.txt') `
+        "code=$($mailRun.Code)"
 
     $extraFolder = Join-Path $work 'extra'
     New-Item -ItemType Directory -Path $extraFolder | Out-Null

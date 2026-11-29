@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -76,18 +75,18 @@ internal sealed class MainForm : Form
             string[] args = quit
                 ? new[] { "-CloseObs", "-Config", config }
                 : new[] { "-Config", config };
-            var result = await RunPowerShellAsync(script, args);
-            if (quit && result.ExitCode == 3) ShowPartialFailure();
-            if (quit && result.ExitCode == 2)
+            int exitCode = await PowerShellRunner.RunActionAsync(script, args);
+            if (quit && exitCode == 3) ShowPartialFailure();
+            if (quit && exitCode == 2)
             {
                 var answer = MessageBox.Show(
                     "OBS did not close within 10 seconds. Force close it now?",
                     "Quit Jarvis + OBS", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer == DialogResult.Yes)
                 {
-                    var forced = await RunPowerShellAsync(
+                    int forcedCode = await PowerShellRunner.RunActionAsync(
                         script, "-CloseObs", "-ForceObs", "-Config", config);
-                    if (forced.ExitCode == 3) ShowPartialFailure();
+                    if (forcedCode == 3) ShowPartialFailure();
                 }
             }
         }
@@ -115,7 +114,7 @@ internal sealed class MainForm : Form
         try
         {
             string script = Path.Combine(_root, "jarvis-status.ps1");
-            var result = await RunPowerShellAsync(script);
+            var result = await PowerShellRunner.RunCaptureAsync(script);
             if (result.ExitCode != 0)
             {
                 _status.Text = "Status: unavailable";
@@ -145,28 +144,4 @@ internal sealed class MainForm : Form
         }
     }
 
-    private static async Task<(string Stdout, string Stderr, int ExitCode)> RunPowerShellAsync(
-        string script, params string[] args)
-    {
-        var psi = new ProcessStartInfo("powershell.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-ExecutionPolicy");
-        psi.ArgumentList.Add("Bypass");
-        psi.ArgumentList.Add("-File");
-        psi.ArgumentList.Add(script);
-        foreach (string arg in args) psi.ArgumentList.Add(arg);
-
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("powershell could not start");
-        Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
-        await Task.WhenAll(stdoutTask, stderrTask);
-        await proc.WaitForExitAsync();
-        return (await stdoutTask, await stderrTask, proc.ExitCode);
-    }
 }

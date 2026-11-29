@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using JarvisLauncher;
 
@@ -72,6 +73,33 @@ string unavailable = "{\"obsRunning\":false,\"obsOwned\":false,\"helperRunning\"
 Check("status parser flags an error instead of false facts",
       StatusParser.Parse(unavailable)?.HasError == true, "error field ignored");
 Check("status parser rejects malformed json", StatusParser.Parse("not json") is null, "accepted");
+
+string spawnScript = Path.Combine(root, "spawn-child.ps1");
+string childPidFile = Path.Combine(root, "child.pid");
+File.WriteAllText(spawnScript,
+    "param([string]$PidFile)\n" +
+    "$child = Start-Process -FilePath 'powershell.exe' " +
+    "-ArgumentList @('-NoProfile','-Command','Start-Sleep -Seconds 5') " +
+    "-RedirectStandardOutput \"$PidFile.out\" -RedirectStandardError \"$PidFile.err\" -PassThru\n" +
+    "[IO.File]::WriteAllText($PidFile, [string]$child.Id)\n" +
+    "Write-Output 'parent-done'\n");
+var actionTask = PowerShellRunner.RunActionAsync(spawnScript, "-PidFile", childPidFile);
+bool actionReturned = actionTask.Wait(TimeSpan.FromSeconds(3));
+if (File.Exists(childPidFile) && int.TryParse(File.ReadAllText(childPidFile), out int childId))
+{
+    try { Process.GetProcessById(childId).Kill(); } catch (ArgumentException) { }
+}
+_ = actionTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+Check("action runner returns without waiting for child processes",
+      actionReturned && actionTask.Result == 0, $"returned={actionReturned}");
+
+string captureScript = Path.Combine(root, "capture.ps1");
+File.WriteAllText(captureScript, "Write-Output '{\"ok\":true}'\n");
+var captureTask = PowerShellRunner.RunCaptureAsync(captureScript);
+bool captureReturned = captureTask.Wait(TimeSpan.FromSeconds(3));
+Check("capture runner still captures status output",
+      captureReturned && captureTask.Result.ExitCode == 0 &&
+      captureTask.Result.Stdout.Contains("\"ok\":true"), $"returned={captureReturned}");
 
 foreach (string dir in new[] { root, scriptOnly, localOnly })
 {

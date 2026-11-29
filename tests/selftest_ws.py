@@ -128,6 +128,9 @@ class MockOBS:
 
             if request_type == "GetReplayBufferStatus":
                 self._respond(conn, request_type, request_id, {"outputActive": self.buffer_active})
+            elif request_type == "StartReplayBuffer":
+                self.buffer_active = True
+                self._respond(conn, request_type, request_id, {})
             elif request_type == "SaveReplayBuffer":
                 if self.refuse_save:
                     self._respond(

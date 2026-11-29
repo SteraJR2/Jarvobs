@@ -166,6 +166,23 @@ class ObsLink:
             self._drop(exc)
             return None
 
+    def ensure_active(self) -> str:
+        """Start the replay buffer if OBS left it stopped.
+
+        Returns 'active', 'started', 'unavailable' or 'failed'.
+        """
+        if not self._connect():
+            return "unavailable"
+        try:
+            status = self.client.request("GetReplayBufferStatus", timeout=1.5)
+            if bool(status.get("outputActive")):
+                return "active"
+            self.client.request("StartReplayBuffer", timeout=15.0)
+            return "started"
+        except OBSWebSocketError as exc:
+            self._drop(exc)
+            return "failed"
+
     def save(self) -> None:
         if not self._connect():
             raise OBSWebSocketError(self.last_error or "not connected to OBS")
@@ -340,6 +357,12 @@ def main(argv: list[str] | None = None) -> int:
             print("OBS reachable.")
         else:
             print("OBS still unreachable; will keep retrying while listening.")
+        buffer_state = link.ensure_active()
+        if buffer_state == "started":
+            print("Replay buffer was stopped; started it automatically.")
+            heard_log.write("-", "replay buffer auto-started")
+        elif buffer_state in ("unavailable", "failed"):
+            print(f"Could not check replay buffer yet: {link.last_error}")
 
     try:
         print("Loading model...", end="", flush=True)

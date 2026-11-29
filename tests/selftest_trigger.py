@@ -146,6 +146,26 @@ def test_low_confidence_does_not_fire() -> None:
           not decision.matched and decision.reason == "near-miss", repr(decision))
 
 
+def test_helper_starts_inactive_replay_buffer() -> None:
+    with MockOBS(buffer_active=False) as mock:
+        link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
+        result = link.ensure_active()
+        active = link.active()
+        link.close()
+    ok = (result == "started" and active is True
+          and "StartReplayBuffer" in mock.requests)
+    check("inactive replay buffer is started", ok, f"{result} {mock.requests}")
+
+
+def test_helper_leaves_active_replay_buffer_alone() -> None:
+    with MockOBS(buffer_active=True) as mock:
+        link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
+        result = link.ensure_active()
+        link.close()
+    ok = result == "active" and "StartReplayBuffer" not in mock.requests
+    check("active replay buffer is left alone", ok, f"{result} {mock.requests}")
+
+
 def test_cooldown() -> None:
     clock = Clock()
     trigger = new_trigger(clock)
@@ -269,6 +289,8 @@ if __name__ == "__main__":
     test_local_config_overlay()
     test_wait_for_obs_returns_when_server_is_up()
     test_wait_for_obs_gives_up_at_deadline()
+    test_helper_starts_inactive_replay_buffer()
+    test_helper_leaves_active_replay_buffer_alone()
     test_two_stage_wake_then_command()
     test_two_stage_window_expires()
     test_single_final_with_both_words()

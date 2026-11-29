@@ -135,6 +135,46 @@ Check "mismatched start time is rejected" ($null -eq (Get-OwnedProcess $ownerPid
 Stop-Process -Id $fakeObs.Id -ErrorAction SilentlyContinue
 Stop-Process -Id $obsLike.Id -ErrorAction SilentlyContinue
 
+# OBS ownership is reported on dry run and recorded only for OBS we start.
+Write-Cfg
+$ownedPid = Join-Path $scriptsDir "obs.pid"
+if (Test-Path -LiteralPath $ownedPid) { Remove-Item -LiteralPath $ownedPid -Force }
+$ownedObs = Start-Process -FilePath (Join-Path $tmp "obs64.exe") -ArgumentList '-c "import time; time.sleep(20)"' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-OwnedPidFile $ownedPid $ownedObs
+Run-Dry
+Check "launcher reports an owned OBS already running" ($dryOut -match "OBS already running and owned") $dryOut
+
+[IO.File]::WriteAllText($ownedPid, "$($ownedObs.Id)`n2000-01-01T00:00:00.0000000Z")
+Run-Dry
+Check "launcher does not claim a stale owner file" ($dryOut -notmatch "owned by this launcher" -and $dryOut -match "not taking ownership" -and (Test-Path -LiteralPath $ownedPid)) $dryOut
+[IO.File]::WriteAllText($ownedPid, [string]$ownedObs.Id)
+Check "owner file without start time is rejected" ($null -eq (Get-OwnedProcess $ownedPid @("obs64"))) "one-line owner accepted"
+Stop-Process -Id $ownedObs.Id -ErrorAction SilentlyContinue
+
+# A fake OBS exe that ignores arguments and stays alive, so a real start can be tested.
+$stubDir = Join-Path $tmp "obs-stub"
+New-Item -ItemType Directory -Path $stubDir | Out-Null
+$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$stubSource = Join-Path $stubDir "obs64.cs"
+$stubExe = Join-Path $stubDir "obs64.exe"
+[IO.File]::WriteAllText($stubSource, "using System.Threading;`npublic class ObsStub { public static void Main(string[] args) { Thread.Sleep(20000); } }`n")
+& $csc /nologo /target:exe "/out:$stubExe" $stubSource | Out-Null
+Check "fake OBS exe compiled" ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $stubExe)) "csc=$LASTEXITCODE"
+Write-Cfg @{ obs_exe = $stubExe; obs_workdir = $stubDir; pythonw = $pythonExe }
+$startOut = & (Join-Path $scriptsDir "jarvis.ps1") 2>&1 | Out-String
+$startCode = $LASTEXITCODE
+$startedOwner = Get-OwnedProcess $ownedPid @("obs64")
+Check "real start records ownership of OBS it started" ($startCode -eq 0 -and $null -ne $startedOwner -and $startOut -match "OBS started") "$startCode $startOut"
+if ($startedOwner) { Stop-Process -Id $startedOwner.Id -ErrorAction SilentlyContinue }
+
+$unownedObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+[IO.File]::WriteAllText($ownedPid, "$($unownedObs.Id)`n2000-01-01T00:00:00.0000000Z")
+$unownedStartOut = & (Join-Path $scriptsDir "jarvis.ps1") 2>&1 | Out-String
+Check "real start leaves unowned OBS and clears stale owner" ((@(Get-Process -Id $unownedObs.Id -ErrorAction SilentlyContinue).Count -eq 1) -and -not (Test-Path -LiteralPath $ownedPid) -and $unownedStartOut -match "not taking ownership") $unownedStartOut
+Stop-Process -Id $unownedObs.Id -ErrorAction SilentlyContinue
+
 Remove-Item -LiteralPath $tmp -Recurse -Force
 if ($failed) { exit 1 }
 Write-Output "0 failures"

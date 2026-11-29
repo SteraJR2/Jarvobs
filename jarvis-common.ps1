@@ -37,7 +37,7 @@ function Get-OwnedProcess {
     param([string]$Path, [string[]]$ProcessNames, [string]$CommandLinePattern = $null)
 
     $entry = Read-HelperPidFile -Path $Path
-    if (-not $entry) { return $null }
+    if (-not $entry -or -not $entry.Started) { return $null }
     return Get-MatchingProcess -ProcessId $entry.Pid -ExpectedStart $entry.Started `
         -ProcessNames $ProcessNames -CommandLinePattern $CommandLinePattern
 }

@@ -6,6 +6,7 @@
   "launcher_stdout": "jarvis.log",
   "launcher_stderr": "jarvis.err.log",
   "pid_path": "jarvis.pid",
+  "obs_pid_path": "obs.pid",
   "obs_wait_seconds": 60,
   "device": null
 }

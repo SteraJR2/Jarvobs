@@ -5,7 +5,7 @@ $root = $PSScriptRoot
 . (Join-Path $PSScriptRoot 'jarvis-common.ps1')
 if (-not $Config) { $Config = Join-Path $root 'config.local.json' }
 $cfg = if (Test-Path -LiteralPath $Config) { Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json } else { $null }
-$pidPath = if ($cfg -and $cfg.pid_path) { Join-Path $root $cfg.pid_path } else { Join-Path $root 'jarvis.pid' }
+$pidPath = Resolve-LocalPath $(if ($cfg) { $cfg.pid_path }) 'jarvis.pid'
 
 if (-not (Test-Path -LiteralPath $pidPath)) {
     Write-Output "Helper is not running (no PID file)."

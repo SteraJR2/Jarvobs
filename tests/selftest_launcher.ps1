@@ -47,6 +47,10 @@ Run-Dry
 Check "rejects non-integer obs_wait_seconds" ($dryCode -eq 1 -and $dryOut -match "obs_wait_seconds") $dryOut
 Check "config cannot inject extra arguments" ($dryOut -notmatch "--inject") $dryOut
 
+Write-Cfg @{ obs_wait_seconds = 0 }
+Run-Dry
+Check "rejects obs_wait_seconds=0" ($dryCode -eq 1 -and $dryOut -match "5-300") $dryOut
+
 foreach ($bad in @(4, 301)) {
     Write-Cfg @{ obs_wait_seconds = $bad }
     Run-Dry
@@ -97,6 +101,13 @@ Start-Sleep -Milliseconds 300
 Write-HelperPidFile $pidFile $fakeHelper
 Run-Dry
 Check "launcher recognizes jarvis.py helper" ($dryCode -eq 0 -and $dryOut -match "helper already running") $dryOut
+
+$absolutePid = Join-Path $tmp "absolute.pid"
+Write-Cfg @{ pid_path = $absolutePid }
+[IO.File]::WriteAllText($absolutePid, [string]$fake.Id)
+$absOut = & (Join-Path $scriptsDir "stop_jarvis.ps1") 2>&1 | Out-String
+Check "stop script uses absolute pid_path" ($absOut -match "not the helper") "$absOut"
+
 Stop-Process -Id $fake.Id -ErrorAction SilentlyContinue
 Stop-Process -Id $fakeHelper.Id -ErrorAction SilentlyContinue
 

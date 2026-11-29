@@ -5,6 +5,7 @@ param([string]$Version)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-allowlist.ps1')
+. (Join-Path $PSScriptRoot 'release-runtime.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'src\JarvisLauncher\JarvisLauncher.csproj'
 $dist = Join-Path $root 'dist'
@@ -49,7 +50,7 @@ try {
         Select-String '^global-packages:\s*(.+)$').Line
     $packages = [regex]::Match($packagesLine, '^global-packages:\s*(.+)$').Groups[1].Value.Trim()
     $runtimeRoot = Join-Path $packages 'microsoft.netcore.app.runtime.win-x64'
-    $pack = Get-ChildItem -LiteralPath $runtimeRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+    $pack = Get-LatestRuntimePack $runtimeRoot
     if (-not $pack) { throw 'The .NET runtime pack with license notices was not found.' }
     $mit = Get-ChildItem -LiteralPath $pack.FullName -Recurse -File -Filter 'LICENSE.TXT' | Select-Object -First 1
     $third = Get-ChildItem -LiteralPath $pack.FullName -Recurse -File -Filter 'THIRD-PARTY-NOTICES.TXT' | Select-Object -First 1

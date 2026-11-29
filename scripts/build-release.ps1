@@ -4,6 +4,7 @@
 param([string]$Version)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'release-allowlist.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'src\JarvisLauncher\JarvisLauncher.csproj'
 $dist = Join-Path $root 'dist'
@@ -33,12 +34,9 @@ try {
     $stage = Join-Path $dist $stageName
     New-Item -ItemType Directory -Path $stage | Out-Null
 
-    $rootFiles = @(
-        'jarvis.ps1', 'stop_jarvis.ps1', 'jarvis-common.ps1', 'jarvis-status.ps1',
-        'jarvis.py', 'listen.py', 'obs_ws.py', 'speech.py', 'save_clip.py',
-        'requirements.txt', 'config.example.json', 'config.json', 'README.md',
-        'LICENSE', 'jarvis.bat', 'stop_jarvis.bat'
-    )
+    $generated = @('JarvisLauncher.exe', 'BUILD_INFO.txt', 'DOTNET-LICENSE.txt',
+                   'DOTNET-THIRD-PARTY-NOTICES.txt')
+    $rootFiles = @(Get-ReleaseAllowlist | Where-Object { $_ -notin $generated })
     foreach ($name in $rootFiles) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name)
     }

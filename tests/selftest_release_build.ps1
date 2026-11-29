@@ -57,6 +57,10 @@ finally {
     if (Test-Path -LiteralPath $dirtyMarker) { Remove-Item -LiteralPath $dirtyMarker -Force }
 }
 
+$invalid = Invoke-Build @('-Version', '0.1.0_bad')
+$ok = ([int]$invalid.Code -ne 0) -and ([string]$invalid.Text -match 'invalid version')
+Check 'unsafe version override is refused' $ok "code=$($invalid.Code)"
+
 $good = Invoke-Build @()
 $ok = ([int]$good.Code -eq 0)
 $tail = $good.Text.Substring([Math]::Max(0, $good.Text.Length - 240))

@@ -33,7 +33,7 @@ foreach ($key in @('launcher_stdout', 'launcher_stderr')) {
 }
 
 $wait = 60
-if ($cfg.obs_wait_seconds) {
+if ($null -ne $cfg.obs_wait_seconds) {
     $parsedWait = 0
     if (-not [int]::TryParse([string]$cfg.obs_wait_seconds, [ref]$parsedWait) -or
         $parsedWait -lt 5 -or $parsedWait -gt 300) {

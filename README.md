@@ -15,6 +15,68 @@ cooldown suppressions and near-misses, each with its confidence.
 - OBS Studio with the obs-websocket v5 plugin (built into OBS 28+).
 - A working microphone. Anything that can run Vosk's small model on a CPU core.
 
+## Install from a release
+
+1. Download `Jarvobs-v0.1.0-win-x64.zip` and its `.sha256` file from the GitHub
+   Release. Check the hash before running anything:
+
+   ```powershell
+   (Get-FileHash .\Jarvobs-v0.1.0-win-x64.zip -Algorithm SHA256).Hash
+   ```
+
+   Compare it with the hash in the `.sha256` file. Do not continue if it differs.
+2. Extract the zip to a normal user folder (for example `Documents\Jarvobs`),
+   not into Program Files, the repo, or a folder managed by another app. Keep
+   `JarvisLauncher.exe` beside `jarvis.ps1` and `config.example.json`; the exe
+   looks for that pair when it starts.
+3. Install Python 3.11 (the version tested here). Python 3.13 may work but has
+   not been tested. Create a virtual environment inside the extracted folder and
+   install the pinned requirements:
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+4. Download the Vosk model for the language configured in `config.json`. The
+   shipped config uses the Italian model:
+
+   ```powershell
+   mkdir models
+   Invoke-WebRequest https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip -OutFile models\it.zip
+   Expand-Archive models\it.zip models\
+   Remove-Item models\it.zip
+   ```
+
+   If you change `model_path` to another model, use the matching URL
+   `https://alphacephei.com/vosk/models/<model folder name>.zip`.
+5. Copy `config.example.json` to `config.local.json` and fill in your own
+   `obs_exe`, `obs_workdir`, `clip_dir`, `pythonw`, log and PID paths. Point
+   `pythonw` at the venv's `.\.venv\Scripts\pythonw.exe`. Paths may contain
+   spaces. Never put the websocket password in a tracked file.
+6. Enable the OBS WebSocket server as described in **OBS settings (once)** below.
+7. Run `JarvisLauncher.exe` from the extracted folder. The exe is **unsigned**:
+   Windows SmartScreen may warn on first run. Only run it if the hash matched
+   the published value and the file came from the release page.
+
+## Accuracy
+
+The self-tests use synthetic speech (and silent wavs) to check wiring, matching
+and cooldowns. They do **not** measure recognition with real voices, and
+false-trigger rates have not been measured in a real room. Start with
+`min_confidence` at 0.7. If real phrases are missed, lower it in
+`config.local.json` (for example to 0.6) and re-test; if unrelated speech fires,
+raise it toward 0.8. `python jarvis.py --debug` shows word confidences on the
+console without writing full transcripts to disk.
+
+## Setup
+
+```powershell
+cd <this folder>
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+copy config.example.json config.local.json
+```
+
 ## OBS settings (once)
 
 1. In OBS: **Tools → WebSocket Server Settings** → enable the WebSocket server.
@@ -28,14 +90,6 @@ cooldown suppressions and near-misses, each with its confidence.
    checks `GetReplayBufferStatus` over obs-websocket and calls
    `StartReplayBuffer` if it is stopped. That auto-start is printed to the
    console and recorded in `heard.log` as `result=replay buffer auto-started`.
-
-## Setup
-
-```powershell
-cd <this folder>
-python -m pip install -r requirements.txt
-copy config.example.json config.local.json
-```
 
 Edit `config.local.json` and fill in your own paths:
 
@@ -159,6 +213,23 @@ available and keep their original behavior.
 The blue-circle icon is embedded in the exe at build time; no separate icon file
 is needed beside it. The exe is **unsigned**; Windows SmartScreen may warn on
 first run.
+
+## Build and verify a release
+
+From a clean tree, with no local secrets in tracked files:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
+powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1 -Zip .\dist\Jarvobs-v0.1.0-win-x64.zip
+```
+
+`build-release.ps1` refuses a dirty tree, publishes the self-contained single-file
+exe with deterministic build flags, copies only the allowlisted files into
+`dist/Jarvobs-v0.1.0-win-x64/`, zips them and writes the `.sha256` file. If you
+have extra private terms to scan for, put them one per line in an untracked
+`release-scan-terms.local.txt` and pass `-TermsFile` to the verify script. The
+script reports only match counts and file names, never the term text. Nothing is
+pushed, tagged or uploaded.
 
 ## Config (tracked `config.json`)
 

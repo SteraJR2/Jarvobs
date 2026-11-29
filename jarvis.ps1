@@ -7,19 +7,43 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not $Config) { $Config = Join-Path $root 'config.local.json' }
 
-if (-not (Test-Path -LiteralPath $Config)) {
-    Write-Error "Missing $Config. Copy config.example.json to config.local.json and fill in your paths."
+function Fail([string]$message) {
+    Write-Error $message -ErrorAction Continue
     exit 1
+}
+
+function Resolve-LocalPath([string]$value, [string]$fallback) {
+    if (-not $value) { $value = $fallback }
+    if ([IO.Path]::IsPathRooted($value)) { return $value }
+    return Join-Path $root $value
+}
+
+if (-not (Test-Path -LiteralPath $Config)) {
+    Fail "Missing $Config. Copy config.example.json to config.local.json and fill in your paths."
 }
 $cfg = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
 foreach ($key in @('obs_exe', 'obs_workdir', 'pythonw')) {
-    if (-not $cfg.$key) { Write-Error "config.local.json needs a '$key' value."; exit 1 }
+    if (-not $cfg.$key) { Fail "config.local.json needs a '$key' value." }
+}
+foreach ($key in @('launcher_stdout', 'launcher_stderr')) {
+    if ($cfg.$key -and $cfg.$key -notmatch '\.log$') {
+        Fail "config.local.json: $key must end in .log so git ignores the debug output."
+    }
 }
 
-$pidPath = if ($cfg.pid_path) { Join-Path $root $cfg.pid_path } else { Join-Path $root 'jarvis.pid' }
-$stdoutPath = Join-Path $root ($(if ($cfg.launcher_stdout) { $cfg.launcher_stdout } else { 'jarvis.log' }))
-$stderrPath = Join-Path $root ($(if ($cfg.launcher_stderr) { $cfg.launcher_stderr } else { 'jarvis.err.log' }))
-$wait = if ($cfg.obs_wait_seconds) { $cfg.obs_wait_seconds } else { 60 }
+$wait = 60
+if ($cfg.obs_wait_seconds) {
+    $parsedWait = 0
+    if (-not [int]::TryParse([string]$cfg.obs_wait_seconds, [ref]$parsedWait) -or
+        $parsedWait -lt 5 -or $parsedWait -gt 300) {
+        Fail "config.local.json: obs_wait_seconds must be an integer in 5-300."
+    }
+    $wait = $parsedWait
+}
+
+$pidPath = Resolve-LocalPath $cfg.pid_path 'jarvis.pid'
+$stdoutPath = Resolve-LocalPath $cfg.launcher_stdout 'jarvis.log'
+$stderrPath = Resolve-LocalPath $cfg.launcher_stderr 'jarvis.err.log'
 
 $obsRunning = @(Get-Process -Name obs64 -ErrorAction SilentlyContinue).Count -gt 0
 $helperRunning = $false
@@ -34,7 +58,7 @@ if (Test-Path -LiteralPath $pidPath) {
 }
 
 if ($DryRun) {
-    if ($obsRunning) { Write-Output "dry run: OBS already running (skip start)" }
+    if ($obsRunning) { Write-Output "dry run: OBS already running (skip start; its flag is --startreplaybuffer)" }
     else { Write-Output "dry run: start '$($cfg.obs_exe)' in '$($cfg.obs_workdir)' with --startreplaybuffer" }
     if ($helperRunning) { Write-Output "dry run: helper already running (skip start)" }
     else { Write-Output "dry run: start '$($cfg.pythonw)' with jarvis.py --wait-obs $wait, hidden, stdout=$stdoutPath" }

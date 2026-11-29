@@ -1,0 +1,383 @@
+"""Step 3: say the phrase, save the replay buffer.
+
+Listens only while OBS's replay buffer is running, recognizes with a
+grammar-restricted Vosk model (so out-of-phrase speech becomes [unk]), fires at
+most once per cooldown, beeps, and logs everything it heard.
+
+    python jarvis.py
+    python jarvis.py --list-devices
+    python jarvis.py --wav tests/tts.wav --wav-repeat 3   # test without a mic
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import threading
+import time
+import wave
+from datetime import datetime
+from typing import Iterator, NamedTuple
+
+import speech
+from obs_ws import OBSClient, OBSWebSocketError, obs_websocket_config
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+POLL_SECONDS = 2.0
+_PUNCT = re.compile(r"[^\w\s']+", re.UNICODE)
+
+
+# -- matching ----------------------------------------------------------------
+def normalize(text: str) -> list[str]:
+    return _PUNCT.sub(" ", text.lower()).split()
+
+
+def find_phrase(text: str, phrases: list[str]) -> str | None:
+    """Return the configured phrase heard inside `text`, as a contiguous run of words.
+
+    When several match (e.g. "jarvis clip" and "jarvis clip that"), the longest wins
+    so logs name what was actually heard.
+    """
+    heard = normalize(text)
+    best: str | None = None
+    best_len = 0
+    for phrase in phrases:
+        want = normalize(phrase)
+        if not want or len(want) <= best_len:
+            continue
+        for start in range(len(heard) - len(want) + 1):
+            if heard[start:start + len(want)] == want:
+                best, best_len = phrase, len(want)
+                break
+    return best
+
+
+class Decision(NamedTuple):
+    matched: bool
+    phrase: str | None = None
+    suppressed: bool = False
+    remaining: float = 0.0
+
+
+class Trigger:
+    """Phrase matching plus the cooldown that makes one phrase mean one clip."""
+
+    def __init__(self, phrases: list[str], cooldown_seconds: float, clock=time.monotonic):
+        self.phrases = phrases
+        self.cooldown = cooldown_seconds
+        self._clock = clock
+        self._last: float | None = None
+
+    def feed(self, text: str) -> Decision:
+        phrase = find_phrase(text, self.phrases)
+        if phrase is None:
+            return Decision(matched=False)
+        now = self._clock()
+        if self._last is not None and now - self._last < self.cooldown:
+            return Decision(matched=True, phrase=phrase, suppressed=True,
+                            remaining=self.cooldown - (now - self._last))
+        self._last = now
+        return Decision(matched=True, phrase=phrase)
+
+
+# -- OBS ---------------------------------------------------------------------
+class ObsLink:
+    """Lazy, self-healing connection: OBS may start after us, or restart."""
+
+    def __init__(self, host: str, port: int, password: str | None, timeout: float = 2.0):
+        self.host = host
+        self.port = port
+        self.password = password
+        self.timeout = timeout
+        self.client: OBSClient | None = None
+        self.last_error: str | None = None
+
+    def _connect(self) -> bool:
+        if self.client is not None:
+            return True
+        try:
+            self.client = OBSClient(self.host, self.port, self.password, self.timeout).connect()
+            self.last_error = None
+            return True
+        except OBSWebSocketError as exc:
+            self.client = None
+            self.last_error = str(exc)
+            return False
+
+    def _drop(self, exc: Exception) -> None:
+        self.last_error = str(exc)
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+    def active(self) -> bool | None:
+        if not self._connect():
+            return None
+        try:
+            return bool(self.client.request("GetReplayBufferStatus", timeout=1.5).get("outputActive"))
+        except OBSWebSocketError as exc:
+            self._drop(exc)
+            return None
+
+    def save(self) -> None:
+        if not self._connect():
+            raise OBSWebSocketError(self.last_error or "not connected to OBS")
+        try:
+            self.client.request("SaveReplayBuffer", timeout=15.0)
+        except OBSWebSocketError as exc:
+            self._drop(exc)
+            raise
+
+    def close(self) -> None:
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+
+def beep(saved: bool) -> None:
+    def play() -> None:
+        try:
+            import winsound
+            if saved:
+                winsound.Beep(880, 110)
+                winsound.Beep(1320, 130)
+            else:
+                winsound.Beep(280, 260)
+        except Exception:
+            pass
+
+    threading.Thread(target=play, daemon=True).start()
+
+
+# -- audio sources -----------------------------------------------------------
+def mic_chunks(stream, rate: int) -> Iterator[tuple[bytes, bool]]:
+    while True:
+        yield speech.read_chunk(stream, rate)
+
+
+def wav_chunks(path: str, repeats: int = 1) -> Iterator[tuple[bytes, bool]]:
+    with wave.open(path, "rb") as wav:
+        if wav.getframerate() != speech.SAMPLE_RATE or wav.getnchannels() != 1:
+            raise SystemExit(
+                f"{path} must be 16 kHz mono, got {wav.getframerate()} Hz / "
+                f"{wav.getnchannels()} channels"
+            )
+        silence = b"\x00\x00" * (speech.SAMPLE_RATE // 2)  # 0.5 s, flushes the decoder
+        for _ in range(max(1, repeats)):
+            wav.rewind()
+            while True:
+                chunk = wav.readframes(speech.BLOCK_FRAMES)
+                if not chunk:
+                    break
+                yield chunk, False
+            yield silence, False
+
+
+# -- logging -----------------------------------------------------------------
+class HeardLog:
+    def __init__(self, path: str):
+        self.path = path
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+
+    def write(self, heard: str, result: str) -> None:
+        line = f"{datetime.now():%Y-%m-%d %H:%M:%S}\theard={heard!r}\tresult={result}\n"
+        try:
+            with open(self.path, "a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError as exc:
+            print(f"(could not write {self.path}: {exc})")
+
+
+# -- main loop ---------------------------------------------------------------
+def load_config(path: str) -> dict:
+    """Committed defaults plus the untracked config.local.json beside them."""
+    config: dict = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            config.update(json.load(fh))
+    except OSError:
+        pass
+    local_path = os.path.join(os.path.dirname(os.path.abspath(path)), "config.local.json")
+    try:
+        with open(local_path, encoding="utf-8") as fh:
+            config.update(json.load(fh))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        print(f"(warning: could not read {os.path.basename(local_path)}: {exc})")
+    return config
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Save the OBS replay buffer when you say the phrase.")
+    parser.add_argument("--config", default=os.path.join(ROOT, "config.json"))
+    parser.add_argument("--model", help="Vosk model directory")
+    parser.add_argument("--device", help="input device index or part of its name")
+    parser.add_argument("--list-devices", action="store_true")
+    parser.add_argument("--no-partials", action="store_true")
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--password", default=None)
+    parser.add_argument("--cooldown", type=float, default=None)
+    parser.add_argument("--wav", help="feed a 16 kHz mono wav instead of the mic (testing)")
+    parser.add_argument("--wav-repeat", type=int, default=1, help="play --wav N times (testing)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.list_devices:
+        speech.list_devices()
+        return 0
+
+    config = load_config(args.config)
+    obs_cfg = obs_websocket_config()
+    host = args.host or os.environ.get("OBS_WS_HOST", "127.0.0.1")
+    port = args.port or int(os.environ.get("OBS_WS_PORT", obs_cfg.get("server_port", 4455)))
+    password = args.password or os.environ.get("OBS_WS_PASSWORD", obs_cfg.get("server_password"))
+
+    model_path = args.model or config.get("model_path") or "models/vosk-model-small-it-0.22"
+    if not os.path.isabs(model_path):
+        model_path = os.path.join(ROOT, model_path)
+
+    phrase = config.get("phrase") or "gennaro clippa"
+    trigger_phrases = config.get("trigger") or [phrase]
+    decoys = config.get("decoys") or []
+    # Decoys are decoded but never fire: they give the grammar an honest path for
+    # lookalike phrases instead of forcing every input onto the trigger words.
+    grammar = config.get("grammar") or (trigger_phrases + decoys)
+    cooldown = args.cooldown if args.cooldown is not None else float(config.get("cooldown_seconds", 10))
+    log_path = config.get("log_path") or os.path.join(ROOT, "heard.log")
+    if not os.path.isabs(log_path):
+        log_path = os.path.join(ROOT, log_path)
+
+    link = ObsLink(host, port, password)
+    trigger = Trigger(trigger_phrases, cooldown)
+    heard_log = HeardLog(log_path)
+
+    print(f"OBS       : {host}:{port}")
+    print(f"Model     : {os.path.basename(model_path)}")
+    print(f"Trigger   : \"{phrase}\"  (fires on: {', '.join(trigger_phrases)})")
+    if decoys:
+        print(f"Decoys    : {', '.join(decoys)}  (decoded, never fired)")
+    print(f"Cooldown  : {cooldown:g} s")
+    print(f"Log       : {log_path}")
+
+    try:
+        print("Loading model...", end="", flush=True)
+        model = speech.load_model(model_path)
+        recognizer = speech.make_recognizer(model, grammar)
+        print(" ready.")
+    except speech.SpeechError as exc:
+        print(f"\nError: {exc}")
+        return 1
+
+    stream = None
+    if args.wav:
+        chunks = wav_chunks(args.wav, args.wav_repeat)
+        print(f"Audio     : {args.wav} (x{args.wav_repeat})")
+    else:
+        try:
+            device = speech.resolve_device(args.device if args.device is not None else config.get("device"))
+            stream, rate = speech.open_mic(device)
+        except speech.SpeechError as exc:
+            print(f"Error: {exc}")
+            return 1
+        chunks = mic_chunks(stream, rate)
+        print(f"Microphone: {speech.describe_device(device)}")
+
+    print("\nListening while the replay buffer runs. Ctrl+C to stop.\n")
+
+    status_len = 0
+    active: bool | None = None
+    last_poll = 0.0
+    was_active = False
+    waiting_note = False
+
+    def clear_status() -> None:
+        nonlocal status_len
+        if status_len:
+            print("\r" + " " * status_len + "\r", end="", flush=True)
+            status_len = 0
+
+    def show_status(level: int, partial: str) -> None:
+        nonlocal status_len
+        if active is False:
+            text = f"mic [{speech.level_bar(level)}] waiting for replay buffer"
+        else:
+            text = f"mic [{speech.level_bar(level)}] {speech.dbfs(level):5.1f} dB  {partial}"
+        text = text[:120]
+        print("\r" + text.ljust(status_len), end="", flush=True)
+        status_len = max(status_len, len(text))
+
+    try:
+        for pcm, overflowed in chunks:
+            now = time.monotonic()
+            if now - last_poll >= POLL_SECONDS:
+                last_poll = now
+                active = link.active()
+                if active and not was_active:
+                    recognizer.Reset()
+                    clear_status()
+                    print("Replay buffer running - listening.")
+                elif active is False and was_active:
+                    clear_status()
+                    print("Replay buffer stopped - waiting.")
+                if active is None and not waiting_note:
+                    clear_status()
+                    print(f"OBS not reachable yet: {link.last_error}")
+                    waiting_note = True
+                was_active = bool(active)
+
+            level = speech.rms(pcm)
+            if overflowed:
+                print("\n(audio overflow: the recognizer fell behind)")
+
+            if active is False:
+                show_status(level, "")
+                continue
+
+            if recognizer.AcceptWaveform(pcm):
+                text = speech.result_text(recognizer.Result())
+                clear_status()
+                if not text or text == "[unk]":
+                    continue
+                decision = trigger.feed(text)
+                if not decision.matched:
+                    decoy = find_phrase(text, decoys)
+                    note = f"  (decoy: {decoy})" if decoy else ""
+                    print(f"[{datetime.now():%H:%M:%S}] \"{text}\"{note}")
+                    heard_log.write(text, f"decoy {decoy}" if decoy else "not a trigger")
+                elif decision.suppressed:
+                    print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  (cooldown, {decision.remaining:.0f}s left)")
+                    heard_log.write(text, f"cooldown {decision.remaining:.0f}s left")
+                else:
+                    started = time.monotonic()
+                    try:
+                        link.save()
+                    except OBSWebSocketError as exc:
+                        print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  -> save FAILED: {exc}")
+                        heard_log.write(text, f"save failed: {exc}")
+                        beep(False)
+                    else:
+                        took = time.monotonic() - started
+                        print(f"[{datetime.now():%H:%M:%S}] \"{text}\"  -> clip saved ({took:.1f}s)")
+                        heard_log.write(text, "saved")
+                        beep(True)
+            elif not args.no_partials:
+                show_status(level, speech.partial_text(recognizer.PartialResult()))
+    except KeyboardInterrupt:
+        clear_status()
+        print("Stopped.")
+    finally:
+        if stream is not None:
+            stream.close()
+        link.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

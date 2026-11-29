@@ -1,0 +1,30 @@
+# Local machine settings (paths, device, optional password override)
+config.local.json
+.env
+.env.*
+
+# Runtime output and private speech data
+*.log
+*.wav
+*.mp3
+heard.log
+jarvis.pid
+
+# Downloaded speech models (Apache 2.0, re-download after clone)
+models/
+*.zip
+
+# Python / node caches and virtual environments
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+
+# Captured clips
+clips/
+*.mkv
+*.mp4
+
+# Execution ledger / scratch
+.superpowers/

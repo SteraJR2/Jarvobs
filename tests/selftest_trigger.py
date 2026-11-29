@@ -1,0 +1,180 @@
+"""Tests for the step-3 trigger: matching, cooldown, and a full run against a
+fake OBS with a synthesized Italian "gennaro clippa" wav.
+
+    python tests/selftest_trigger.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+
+import jarvis  # noqa: E402
+from selftest_ws import PASSWORD, MockOBS  # noqa: E402
+
+results: list[tuple[bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((ok, name))
+    print(("PASS  " if ok else "FAIL  ") + name + (f"  [{detail}]" if detail and not ok else ""))
+
+
+class Clock:
+    def __init__(self, start: float = 100.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_matching() -> None:
+    phrases = ["gennaro clip"]
+    cases = [
+        ("gennaro clip", True),
+        ("Gennaro clip!", True),
+        ("e gennaro clip adesso", True),
+        ("gennaro clip gennaro clip", True),
+        ("gennaro", False),
+        ("gennaro clipa", False),
+        ("clip that", False),
+        ("[unk]", False),
+        ("", False),
+    ]
+    bad = [(text, want) for text, want in cases if bool(jarvis.find_phrase(text, phrases)) is not want]
+    check("phrase matching", not bad, str(bad))
+
+    longest = jarvis.find_phrase("jarvis clip that", ["jarvis clip", "jarvis clip that"])
+    check("longest phrase wins", longest == "jarvis clip that", repr(longest))
+
+
+def test_local_config_overlay() -> None:
+    workdir = tempfile.mkdtemp(prefix="jarvis-config-")
+    committed = os.path.join(workdir, "config.json")
+    with open(committed, "w", encoding="utf-8") as fh:
+        json.dump({"phrase": "gennaro clippa", "cooldown_seconds": 10,
+                   "device": None, "model_path": "models/it"}, fh)
+    with open(os.path.join(workdir, "config.local.json"), "w", encoding="utf-8") as fh:
+        json.dump({"cooldown_seconds": 3, "device": "Yeti"}, fh)
+
+    merged = jarvis.load_config(committed)
+    ok = (merged["phrase"] == "gennaro clippa"
+          and merged["cooldown_seconds"] == 3
+          and merged["device"] == "Yeti"
+          and merged["model_path"] == "models/it")
+    check("local config overrides committed", ok, repr(merged))
+
+
+def test_cooldown() -> None:
+    clock = Clock()
+    trigger = jarvis.Trigger(["gennaro clip"], 10, clock=clock)
+
+    first = trigger.feed("gennaro clip")
+    clock.now += 5
+    second = trigger.feed("gennaro clip")
+    clock.now += 6  # 11 s after the first
+    third = trigger.feed("gennaro clip")
+    other = trigger.feed("buongiorno")
+
+    ok = (
+        first.matched and not first.suppressed
+        and second.matched and second.suppressed and 4.9 < second.remaining < 5.1
+        and third.matched and not third.suppressed
+        and not other.matched
+    )
+    check("cooldown", ok, f"{first} {second} {third} {other}")
+
+
+def ensure_tts(text: str, voice: str, name: str) -> str:
+    wav = os.path.join(os.environ.get("TEMP", "."), name)
+    if not os.path.exists(wav):
+        subprocess.run(
+            ["powershell", "-ExecutionPolicy", "Bypass", "-File",
+             os.path.join(HERE, "make_tts.ps1"), "-Text", text,
+             "-Out", wav, "-Voice", voice],
+            check=True, capture_output=True, text=True,
+        )
+    return wav
+
+
+def gennaro_wav() -> str:
+    return ensure_tts("gennaro clippa", "Microsoft Elsa Desktop", "tts-gennaro.wav")
+
+
+def lookalike_wav() -> str:
+    # The old English phrase, spoken by an Italian voice: the case that used to
+    # be forced onto "gennaro clip" by the one-path grammar.
+    return ensure_tts("jarvis clip that", "Microsoft Elsa Desktop", "tts-lookalike.wav")
+
+
+def write_config(path: str, log_path: str, cooldown: float = 10,
+                 trigger: list[str] | None = None,
+                 decoys: list[str] | None = None) -> None:
+    config = {
+        "model_path": os.path.join(ROOT, "models", "vosk-model-small-it-0.22"),
+        "language": "it",
+        "phrase": "gennaro clippa",
+        "trigger": trigger if trigger is not None else ["gennaro clip"],
+        "decoys": decoys if decoys is not None else ["jarvis clip", "jarvis clip that"],
+        "cooldown_seconds": cooldown,
+        "device": None,
+        "log_path": log_path,
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(config, fh)
+
+
+def run_wav(wav: str, repeats: int = 1, buffer_active: bool = True) -> tuple[int, MockOBS, str]:
+    workdir = tempfile.mkdtemp(prefix="jarvis-test-")
+    config_path = os.path.join(workdir, "config.json")
+    log_path = os.path.join(workdir, "heard.log")
+    write_config(config_path, log_path)
+    with MockOBS(buffer_active=buffer_active) as mock:
+        rc = jarvis.main([
+            "--config", config_path, "--wav", wav, "--wav-repeat", str(repeats),
+            "--port", str(mock.port), "--password", PASSWORD, "--no-partials",
+        ])
+    log = open(log_path, encoding="utf-8").read() if os.path.exists(log_path) else ""
+    return rc, mock, log
+
+
+def test_end_to_end() -> None:
+    rc, mock, log = run_wav(gennaro_wav(), repeats=3)
+    saves = mock.requests.count("SaveReplayBuffer")
+    ok = rc == 0 and saves == 1 and "saved" in log and "cooldown" in log
+    check("wav run saves once, then cools down", ok,
+          f"rc={rc} saves={saves} requests={mock.requests} log={log!r}")
+
+
+def test_lookalike_is_not_a_trigger() -> None:
+    rc, mock, log = run_wav(lookalike_wav(), repeats=2)
+    saves = mock.requests.count("SaveReplayBuffer")
+    ok = rc == 0 and saves == 0 and "decoy" in log
+    check("english lookalike does not save", ok,
+          f"rc={rc} saves={saves} requests={mock.requests} log={log!r}")
+
+
+def test_buffer_inactive() -> None:
+    rc, mock, _ = run_wav(gennaro_wav(), buffer_active=False)
+    ok = rc == 0 and "SaveReplayBuffer" not in mock.requests
+    check("does not save while the buffer is stopped", ok, f"rc={rc} requests={mock.requests}")
+
+
+if __name__ == "__main__":
+    test_matching()
+    test_local_config_overlay()
+    test_cooldown()
+    test_end_to_end()
+    test_lookalike_is_not_a_trigger()
+    test_buffer_inactive()
+    failed = [name for ok, name in results if not ok]
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+    sys.exit(1 if failed else 0)

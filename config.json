@@ -1,0 +1,10 @@
+{
+  "model_path": "models/vosk-model-small-it-0.22",
+  "language": "it",
+  "phrase": "gennaro clippa",
+  "trigger": ["gennaro clip"],
+  "decoys": ["jarvis clip", "jarvis clip that", "service clip"],
+  "cooldown_seconds": 10,
+  "device": null,
+  "log_path": "heard.log"
+}

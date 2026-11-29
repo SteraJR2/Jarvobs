@@ -1,0 +1,11 @@
+{
+  "obs_exe": "<OBS install folder>\\bin\\64bit\\obs64.exe",
+  "obs_workdir": "<OBS install folder>\\bin\\64bit",
+  "clip_dir": "<your replay buffer folder>",
+  "pythonw": "<Python install folder>\\pythonw.exe",
+  "launcher_stdout": "jarvis.log",
+  "launcher_stderr": "jarvis.err.log",
+  "pid_path": "jarvis.pid",
+  "obs_wait_seconds": 60,
+  "device": null
+}

@@ -27,10 +27,12 @@ class SpeechError(RuntimeError):
 
 def load_model(path: str) -> vosk.Model:
     if not os.path.isdir(path):
+        name = os.path.basename(os.path.normpath(path))
         raise SpeechError(
             f"speech model not found at {path!r}. Download "
-            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip "
-            "and unzip it into models/ (or point --model at it)."
+            f"https://alphacephei.com/vosk/models/{name}.zip "
+            f"and unzip it into models/ as {name!r} "
+            "(or point --model at it)."
         )
     vosk.SetLogLevel(-1)
     return vosk.Model(path)

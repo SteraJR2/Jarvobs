@@ -80,6 +80,11 @@ Expand-Archive models\en.zip models\
 Remove-Item models\en.zip
 ```
 
+If a model is missing, the error names the configured model (the last folder in
+`model_path`) and points to its matching
+`https://alphacephei.com/vosk/models/<name>.zip` download — including when you
+change `model_path` to a different model.
+
 Both models are licensed **Apache 2.0** (as listed on the
 [Vosk models page](https://alphacephei.com/vosk/models)); no separate license
 file is shipped inside the archives. The models are third-party data, not

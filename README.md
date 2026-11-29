@@ -142,12 +142,14 @@ running. Before closing its own OBS, Quit stops only the replay buffer and waits
 up to 5 seconds for it to become inactive, so OBS should not ask you to confirm
 the buffer. The buffer-stop command caps connect, requests and polling at about
 9 seconds total, and Quit allows 15 seconds for it before closing OBS. If OBS is
-recording or streaming, the buffer is left alone and OBS's
-own prompt remains. If OBS ignores the close request, the launcher waits up to
-10 seconds and asks before force-killing it. If the helper PID belongs to another
-process, Quit leaves it untouched and reports a partial failure instead of
-claiming success. The `.bat` files remain available and keep their original
-behavior.
+recording or streaming, the buffer is left alone and OBS's own prompt remains.
+If OBS ignores the close request, the launcher waits up to 10 seconds and asks
+before force-killing it. If the helper PID belongs to another process, Quit
+leaves it untouched and reports a partial failure instead of claiming success.
+Buffer stop uses the configured obs-websocket endpoint and assumes a single OBS
+instance: with multiple instances, that endpoint may belong to a different OBS,
+so do not rely on automatic buffer stop in that setup. The `.bat` files remain
+available and keep their original behavior.
 
 The blue-circle icon is embedded in the exe at build time; no separate icon file
 is needed beside it. The exe is **unsigned**; Windows SmartScreen may warn on

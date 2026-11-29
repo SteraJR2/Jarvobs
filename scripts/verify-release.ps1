@@ -121,18 +121,26 @@ try {
     try { $parsed = $statusOut | ConvertFrom-Json } catch { }
     $fields = @('obsRunning', 'obsOwned', 'helperRunning', 'websocketReachable',
                 'replayBufferActive', 'error')
-    $hasFields = $true
-    foreach ($field in $fields) {
-        if ($null -eq $parsed.PSObject.Properties[$field]) { $hasFields = $false }
+    $hasFields = ($null -ne $parsed)
+    if ($hasFields) {
+        foreach ($field in $fields) {
+            if ($null -eq $parsed.PSObject.Properties[$field]) { $hasFields = $false }
+        }
     }
     $statusLeak = ($statusOut -match '[A-Z]:\\') -or
                   ($statusOut -match 'AppData') -or
                   ($statusOut -match 'SMOKE_TEST_SECRET') -or
+                  ($statusOut -match 'SMOKE_TEST_OBS') -or
                   ($statusOut -match 'Users') -or
                   ($statusOut -match '@gmail') -or
                   ($statusOut -match '@users\.noreply')
-    if (($statusCode -ne 0) -or (-not $hasFields) -or ($parsed.error -ne $null) -or $statusLeak) {
-        throw 'Status smoke test failed.'
+    $reasons = @()
+    if ($statusCode -ne 0) { $reasons += 'nonzero exit' }
+    if (-not $hasFields) { $reasons += 'invalid JSON' }
+    if (($null -ne $parsed) -and ($parsed.error -ne $null)) { $reasons += 'helper error' }
+    if ($statusLeak) { $reasons += 'redacted output leak' }
+    if ($reasons.Count -gt 0) {
+        throw "Status smoke test failed (status exit=$statusCode; $($reasons -join ', '))."
     }
     Write-Output 'SMOKE  jarvis-status.ps1 ran; output has no paths or passwords'
 

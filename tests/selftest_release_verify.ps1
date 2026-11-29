@@ -100,6 +100,31 @@ try {
         ($good.Code -eq 0 -and $good.Text -match 'space' -and $good.Text -match 'smoke') `
         "code=$($good.Code) tail=$($good.Text.Substring([Math]::Max(0, $good.Text.Length - 200)))"
 
+    $obsTokenFolder = Join-Path $work 'obstokenleak'
+    New-Item -ItemType Directory -Path $obsTokenFolder | Out-Null
+    $obsTokenZip = New-Zip $obsTokenFolder $token
+    Set-Content -LiteralPath (Join-Path (Join-Path $obsTokenFolder 'stage') 'jarvis-status.ps1') -Value `
+        'Write-Output ''{"obsRunning":false,"obsOwned":false,"helperRunning":false,"websocketReachable":false,"replayBufferActive":false,"error":null,"leaked":"SMOKE_TEST_OBS"}'''
+    $obsTokenZip = Update-Zip $obsTokenFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $obsTokenRun = Invoke-Verify $obsTokenZip ''
+    Check 'smoke test rejects a leaked obs path token' `
+        ($obsTokenRun.Code -ne 0 -and $obsTokenRun.Text -notmatch 'SMOKE_TEST_OBS') `
+        "code=$($obsTokenRun.Code)"
+
+    $statusFailFolder = Join-Path $work 'statusfail'
+    New-Item -ItemType Directory -Path $statusFailFolder | Out-Null
+    $statusFailZip = New-Zip $statusFailFolder $token
+    Set-Content -LiteralPath (Join-Path (Join-Path $statusFailFolder 'stage') 'jarvis-status.ps1') -Value @(
+        "Write-Output 'jarvis-status synthetic failure'",
+        'exit 7'
+    )
+    $statusFailZip = Update-Zip $statusFailFolder 'Jarvobs-v0.1.0-win-x64.zip'
+    $statusFailRun = Invoke-Verify $statusFailZip ''
+    Check 'smoke test failure reports exit code without echoing config values' `
+        ($statusFailRun.Code -ne 0 -and $statusFailRun.Text -match 'status exit=7' -and
+         $statusFailRun.Text -notmatch 'SMOKE_TEST_SECRET') `
+        "code=$($statusFailRun.Code) tail=$($statusFailRun.Text.Substring([Math]::Max(0, $statusFailRun.Text.Length - 200)))"
+
     $pathFolder = Join-Path $work 'pathleak'
     New-Item -ItemType Directory -Path $pathFolder | Out-Null
     $pathZip = New-Zip $pathFolder $token

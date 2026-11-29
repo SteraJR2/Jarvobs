@@ -300,6 +300,14 @@ def string_list(value: str | list[str] | tuple[str, ...], key: str = "value") ->
     return result
 
 
+def build_grammar(config: dict, wakes: list[str]) -> list[str]:
+    """Build the Vosk grammar from every wake and its command combinations."""
+    command = config.get("command") or "clip"
+    phrases = [*wakes, command, *[f"{w} {command}" for w in wakes],
+               *(config.get("trigger") or []), *(config.get("decoys") or [])]
+    return list(dict.fromkeys(phrases))
+
+
 def validate_log_path(path: str) -> str:
     """Only .log files match .gitignore, so debug output cannot be staged."""
     if not str(path).lower().endswith(".log"):
@@ -384,18 +392,15 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isabs(model_path):
         model_path = os.path.join(ROOT, model_path)
 
-    phrase = config.get("phrase") or "gennaro clippa"
-    wake = config.get("wake_word") or "gennaro"
+    wakes = string_list(config.get("wake_word") or "gennaro", "wake_word")
     command = config.get("command") or "clip"
     window = config_number(config, "command_window_seconds", 3, 0.1, 60)
     threshold = config_number(config, "min_confidence", 0.5, 0.0, 1.0)
-    trigger_phrases = config.get("trigger") or [f"{wake} {command}"]
+    trigger_phrases = config.get("trigger") or [f"{w} {command}" for w in wakes]
     decoys = config.get("decoys") or []
     # Decoys are decoded but never fire: they give the grammar an honest path for
     # lookalike phrases instead of forcing every input onto the trigger words.
-    grammar = config.get("grammar") or list(dict.fromkeys(
-        [wake, command, f"{wake} {command}", *trigger_phrases, *decoys]
-    ))
+    grammar = config.get("grammar") or build_grammar(config, wakes)
     cooldown = (args.cooldown if args.cooldown is not None
                 else config_number(config, "cooldown_seconds", 10, 0, 3600))
     log_path = validate_log_path(config.get("log_path") or os.path.join(ROOT, "heard.log"))
@@ -403,12 +408,12 @@ def main(argv: list[str] | None = None) -> int:
         log_path = os.path.join(ROOT, log_path)
 
     link = ObsLink(host, port, password)
-    trigger = TwoStageTrigger(wake, command, window, cooldown, threshold, decoys)
+    trigger = TwoStageTrigger(wakes, command, window, cooldown, threshold, decoys)
     heard_log = HeardLog(log_path)
 
     print(f"OBS       : {host}:{port}")
     print(f"Model     : {os.path.basename(model_path)}")
-    print(f"Trigger   : \"{phrase}\"  (wake: {wake!r}, command: {command!r} within {window:g}s)")
+    print(f"Trigger   : wakes {wakes!r} + {command!r} within {window:g}s")
     print(f"Confidence: min {threshold:g}")
     if decoys:
         print(f"Decoys    : {', '.join(decoys)}  (decoded, never fired)")

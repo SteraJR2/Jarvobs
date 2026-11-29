@@ -29,8 +29,8 @@ CASES = [
     ("target, English accent", "gennaro clippa", True, "Microsoft Zira Desktop"),
     ("wake only", "gennaro", False, VOICE),
     ("command only", "clip", False, VOICE),
-    ("old English phrase", "jarvis clip that", False, VOICE),
-    ("old English short", "jarvis clip", False, VOICE),
+    ("jarvis clip that", "jarvis clip that", True, VOICE),
+    ("jarvis clip", "jarvis clip", True, VOICE),
     ("service clip", "service clip", False, VOICE),
     ("unrelated Italian", "ciao come stai oggi", False, VOICE),
 ]
@@ -76,13 +76,11 @@ def main() -> int:
     model_path = config.get("model_path") or "models/vosk-model-small-it-0.22"
     if not os.path.isabs(model_path):
         model_path = os.path.join(ROOT, model_path)
-    wake = config.get("wake_word") or "gennaro"
+    wakes = jarvis.string_list(config.get("wake_word") or "gennaro", "wake_word")
     command = config.get("command") or "clip"
-    trigger_phrases = config.get("trigger") or [f"{wake} {command}"]
+    trigger_phrases = config.get("trigger") or [f"{w} {command}" for w in wakes]
     decoys = config.get("decoys") or []
-    grammar = config.get("grammar") or list(dict.fromkeys(
-        [wake, command, f"{wake} {command}", *trigger_phrases, *decoys]
-    ))
+    grammar = config.get("grammar") or jarvis.build_grammar(config, wakes)
     recognizer = KaldiRecognizer(speech.load_model(model_path), speech.SAMPLE_RATE,
                                  json.dumps([*grammar, "[unk]"]))
     recognizer.SetWords(True)
@@ -97,7 +95,7 @@ def main() -> int:
         heard, conf = decode(recognizer, ensure_wav(text, index, voice))
         clock = Clock()
         trigger = jarvis.TwoStageTrigger(
-            wake, command, float(config.get("command_window_seconds", 3)),
+            wakes, command, float(config.get("command_window_seconds", 3)),
             float(config.get("cooldown_seconds", 10)), threshold, decoys, clock=clock,
         )
         decision = trigger.feed(jarvis.Recognition(heard, conf))

@@ -301,12 +301,13 @@ def write_config(path: str, log_path: str, cooldown: float = 10,
         "model_path": os.path.join(ROOT, "models", "vosk-model-small-it-0.22"),
         "language": "it",
         "phrase": "gennaro clippa",
-        "wake_word": "gennaro",
+        "wake_word": ["gennaro", "jarvis"],
         "command": "clip",
         "command_window_seconds": 3,
         "min_confidence": 0.5,
-        "trigger": trigger if trigger is not None else ["gennaro clip"],
-        "decoys": decoys if decoys is not None else ["jarvis clip", "jarvis clip that"],
+        "trigger": (trigger if trigger is not None
+                    else ["gennaro clip", "jarvis clip", "jarvis clip that"]),
+        "decoys": decoys if decoys is not None else ["service clip"],
         "cooldown_seconds": cooldown,
         "device": None,
         "log_path": log_path,
@@ -339,12 +340,12 @@ def test_end_to_end() -> None:
           f"rc={rc} saves={saves} requests={mock.requests} log={log!r}")
 
 
-def test_lookalike_is_not_a_trigger() -> None:
+def test_jarvis_lookalike_wav_fires() -> None:
     rc, mock, log = run_wav(lookalike_wav(), repeats=2)
     saves = mock.requests.count("SaveReplayBuffer")
-    ok = rc == 0 and saves == 0 and "decoy" in log
-    check("english lookalike does not save", ok,
-          f"rc={rc} saves={saves} requests={mock.requests} log={log!r}")
+    ok = rc == 0 and saves == 1 and "saved" in log
+    check("jarvis clip that wav saves once", ok,
+          f"rc={rc} saves={saves} log={log!r}")
 
 
 def test_log_includes_confidence() -> None:
@@ -368,6 +369,20 @@ def test_buffer_inactive() -> None:
     rc, mock, _ = run_wav(gennaro_wav(), buffer_active=False)
     ok = rc == 0 and "SaveReplayBuffer" not in mock.requests
     check("does not save while the buffer is stopped", ok, f"rc={rc} requests={mock.requests}")
+
+
+def test_committed_config_enables_both_wakes() -> None:
+    config = jarvis.load_config(os.path.join(ROOT, "config.json"))
+    wakes = jarvis.string_list(config["wake_word"], "wake_word")
+    grammar = jarvis.build_grammar(config, wakes)
+    wanted = ("gennaro", "jarvis", "gennaro clip", "jarvis clip",
+              "jarvis clip that", "service clip")
+    check("committed config has both wake words",
+          wakes == ["gennaro", "jarvis"], str(wakes))
+    check("service clip is the only decoy",
+          config["decoys"] == ["service clip"], str(config["decoys"]))
+    check("grammar accepts all spoken phrases",
+          all(p in grammar for p in wanted), str(grammar))
 
 
 if __name__ == "__main__":
@@ -394,10 +409,11 @@ if __name__ == "__main__":
     test_low_confidence_does_not_fire()
     test_cooldown()
     test_end_to_end()
-    test_lookalike_is_not_a_trigger()
+    test_jarvis_lookalike_wav_fires()
     test_log_includes_confidence()
     test_debug_log_has_no_full_transcript()
     test_buffer_inactive()
+    test_committed_config_enables_both_wakes()
     failed = [name for ok, name in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     sys.exit(1 if failed else 0)

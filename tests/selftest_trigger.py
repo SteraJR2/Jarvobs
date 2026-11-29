@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from contextlib import redirect_stdout
 from io import StringIO
@@ -445,6 +446,18 @@ def test_stop_buffer_times_out_without_hanging() -> None:
           f"result={result} polls={polls} requests={mock.requests}")
 
 
+def test_stop_buffer_respects_an_overall_time_budget() -> None:
+    with MockOBS(buffer_active=True, keep_buffer_active=True, stop_delay=4.0) as mock:
+        link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
+        started = time.monotonic()
+        result = link.stop_buffer(poll_timeout=0.6, poll_interval=0.1)
+        elapsed = time.monotonic() - started
+        link.close()
+    ok = result == "failed" and elapsed < 3.2 and "StopReplayBuffer" in mock.requests
+    check("stop buffer respects an overall time budget", ok,
+          f"result={result} elapsed={elapsed:.2f}s requests={mock.requests}")
+
+
 def test_stop_buffer_cli_redacts_errors() -> None:
     rc, out = run_main_result([
         "--stop-buffer", "--port", "1", "--password", PASSWORD,
@@ -592,6 +605,7 @@ if __name__ == "__main__":
     test_stop_buffer_skips_when_recording_or_streaming()
     test_stop_buffer_skips_when_status_requests_unsupported()
     test_stop_buffer_times_out_without_hanging()
+    test_stop_buffer_respects_an_overall_time_budget()
     test_stop_buffer_cli_redacts_errors()
     test_cli_modes_redact_malformed_port_env()
     failed = [name for ok, name in results if not ok]

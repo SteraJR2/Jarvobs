@@ -28,8 +28,9 @@ function Invoke-BufferStop {
         $psi.Arguments = "$quotedScript --stop-buffer"
         $proc = [System.Diagnostics.Process]::Start($psi)
         try {
-            # jarvis.py allows 2 s to connect and 5 s to poll, so allow 8 s.
-            if (-not $proc.WaitForExit(8000)) { $proc.Kill() }
+            # jarvis.py caps connect at 2 s and all requests at 7 s (5 s poll
+            # plus 2 s headroom). Give it slack so a slow stop is not killed.
+            if (-not $proc.WaitForExit(15000)) { $proc.Kill() }
         }
         finally { $proc.Dispose() }
     }

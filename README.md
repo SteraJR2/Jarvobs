@@ -140,7 +140,9 @@ Quit closes only the OBS instance this launcher started, verified by PID and
 start time in `obs.pid`. An OBS that was not started by this launcher is left
 running. Before closing its own OBS, Quit stops only the replay buffer and waits
 up to 5 seconds for it to become inactive, so OBS should not ask you to confirm
-the buffer. If OBS is recording or streaming, the buffer is left alone and OBS's
+the buffer. The buffer-stop command caps connect, requests and polling at about
+9 seconds total, and Quit allows 15 seconds for it before closing OBS. If OBS is
+recording or streaming, the buffer is left alone and OBS's
 own prompt remains. If OBS ignores the close request, the launcher waits up to
 10 seconds and asks before force-killing it. If the helper PID belongs to another
 process, Quit leaves it untouched and reports a partial failure instead of

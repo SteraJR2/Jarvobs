@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -47,6 +48,7 @@ class MockOBS:
         stream_active: bool = False,
         keep_buffer_active: bool = False,
         refuse_status: bool = False,
+        stop_delay: float = 0.0,
     ):
         self.password = password
         self.require_auth = require_auth
@@ -56,6 +58,7 @@ class MockOBS:
         self.stream_active = stream_active
         self.keep_buffer_active = keep_buffer_active
         self.refuse_status = refuse_status
+        self.stop_delay = stop_delay
         self.requests: list[str] = []
         self.auth_ok: bool | None = None
         self.error: BaseException | None = None
@@ -147,6 +150,8 @@ class MockOBS:
             elif request_type == "GetReplayBufferStatus":
                 self._respond(conn, request_type, request_id, {"outputActive": self.buffer_active})
             elif request_type == "StopReplayBuffer":
+                if self.stop_delay:
+                    time.sleep(self.stop_delay)
                 if not self.keep_buffer_active:
                     self.buffer_active = False
                 self._respond(conn, request_type, request_id, {})

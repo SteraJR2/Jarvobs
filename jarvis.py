@@ -231,28 +231,38 @@ class ObsLink:
         """
         if not self._connect():
             return "unavailable"
+        # One budget covers every request. Connection time is already capped by
+        # ObsLink's timeout; the extra two seconds leave room for the stop call.
+        deadline = time.monotonic() + max(1.0, poll_timeout + 2.0)
+
+        def request(request_type: str, timeout: float) -> dict:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OBSWebSocketError("stop buffer deadline exceeded")
+            return self.client.request(request_type, timeout=min(timeout, remaining))
+
         try:
             for request_type in ("GetRecordStatus", "GetStreamStatus"):
                 try:
-                    state = self.client.request(request_type, timeout=1.5)
-                except OBSWebSocketError:
+                    state = request(request_type, 1.5)
+                except (OBSWebSocketError, TimeoutError):
                     return "busy"
                 if bool(state.get("outputActive")):
                     return "busy"
-            state = self.client.request("GetReplayBufferStatus", timeout=1.5)
+            state = request("GetReplayBufferStatus", 1.5)
             if not bool(state.get("outputActive")):
                 return "inactive"
-            self.client.request("StopReplayBuffer", timeout=5.0)
-            deadline = time.monotonic() + max(0.0, poll_timeout)
+            request("StopReplayBuffer", 5.0)
+            poll_deadline = min(deadline, time.monotonic() + max(0.0, poll_timeout))
             while True:
-                state = self.client.request("GetReplayBufferStatus", timeout=1.5)
+                poll_remaining = poll_deadline - time.monotonic()
+                if poll_remaining <= 0:
+                    return "failed"
+                state = request("GetReplayBufferStatus", min(1.5, poll_remaining))
                 if not bool(state.get("outputActive")):
                     return "stopped"
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return "failed"
-                time.sleep(min(poll_interval, remaining))
-        except OBSWebSocketError as exc:
+                time.sleep(min(poll_interval, max(0.0, poll_deadline - time.monotonic())))
+        except (OBSWebSocketError, TimeoutError) as exc:
             self._drop(exc)
             return "failed"
 

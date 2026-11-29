@@ -137,6 +137,18 @@ class ObsLink:
             self.client = None
 
 
+def wait_for_obs(link: ObsLink, seconds: float, sleep=time.sleep) -> bool:
+    """Poll obs-websocket until it answers or `seconds` elapse."""
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        if link.active() is not None:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        sleep(min(0.5, remaining))
+
+
 def beep(saved: bool) -> None:
     def play() -> None:
         try:
@@ -222,6 +234,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--password", default=None)
     parser.add_argument("--cooldown", type=float, default=None)
+    parser.add_argument("--wait-obs", type=float, default=60.0,
+                        help="seconds to wait for obs-websocket at startup (default: 60)")
     parser.add_argument("--wav", help="feed a 16 kHz mono wav instead of the mic (testing)")
     parser.add_argument("--wav-repeat", type=int, default=1, help="play --wav N times (testing)")
     return parser.parse_args(argv)
@@ -265,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Decoys    : {', '.join(decoys)}  (decoded, never fired)")
     print(f"Cooldown  : {cooldown:g} s")
     print(f"Log       : {log_path}")
+
+    if not args.wav:
+        print(f"Waiting for OBS (up to {args.wait_obs:g}s)...", flush=True)
+        if wait_for_obs(link, args.wait_obs):
+            print("OBS reachable.")
+        else:
+            print("OBS still unreachable; will keep retrying while listening.")
 
     try:
         print("Loading model...", end="", flush=True)

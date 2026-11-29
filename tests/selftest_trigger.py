@@ -73,6 +73,21 @@ def test_local_config_overlay() -> None:
     check("local config overrides committed", ok, repr(merged))
 
 
+def test_wait_for_obs_returns_when_server_is_up() -> None:
+    with MockOBS(buffer_active=True) as mock:
+        link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
+        ok = jarvis.wait_for_obs(link, 2.0, sleep=lambda _: None)
+        link.close()
+    check("wait_for_obs succeeds when OBS answers", ok)
+
+
+def test_wait_for_obs_gives_up_at_deadline() -> None:
+    link = jarvis.ObsLink("127.0.0.1", 1, PASSWORD, timeout=0.2)
+    ok = jarvis.wait_for_obs(link, 0.0, sleep=lambda _: None)
+    link.close()
+    check("wait_for_obs times out when OBS is absent", ok is False)
+
+
 def test_cooldown() -> None:
     clock = Clock()
     trigger = jarvis.Trigger(["gennaro clip"], 10, clock=clock)
@@ -171,6 +186,8 @@ def test_buffer_inactive() -> None:
 if __name__ == "__main__":
     test_matching()
     test_local_config_overlay()
+    test_wait_for_obs_returns_when_server_is_up()
+    test_wait_for_obs_gives_up_at_deadline()
     test_cooldown()
     test_end_to_end()
     test_lookalike_is_not_a_trigger()

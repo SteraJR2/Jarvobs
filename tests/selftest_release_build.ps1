@@ -50,14 +50,17 @@ $dirtyMarker = Join-Path $root 'release-selftest-dirty.tmp'
 try {
     Set-Content -LiteralPath $dirtyMarker -Value 'temporary test marker'
     $dirty = Invoke-Build @('-Version', '9.9.9')
-    Check 'dirty tree is refused' ($dirty.Code -ne 0 -and $dirty.Text -match 'working tree'), "code=$($dirty.Code)"
+    $ok = ([int]$dirty.Code -ne 0) -and ([string]$dirty.Text -match 'working tree')
+    Check 'dirty tree is refused' $ok "code=$($dirty.Code)"
 }
 finally {
     if (Test-Path -LiteralPath $dirtyMarker) { Remove-Item -LiteralPath $dirtyMarker -Force }
 }
 
 $good = Invoke-Build @()
-Check 'default version build succeeds' ($good.Code -eq 0), "code=$($good.Code) tail=$($good.Text.Substring([Math]::Max(0, $good.Text.Length - 240)))"
+$ok = ([int]$good.Code -eq 0)
+$tail = $good.Text.Substring([Math]::Max(0, $good.Text.Length - 240))
+Check 'default version build succeeds' $ok "code=$($good.Code) tail=$tail"
 
 $stageName = 'Jarvobs-v0.1.0-win-x64'
 $stage = Join-Path $dist $stageName
@@ -66,9 +69,8 @@ if (Test-Path -LiteralPath $stage) {
     $actual = @(Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
         $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
     } | Sort-Object)
-    Check 'staged files match the allowlist exactly' (
-        (@(Compare-Object -ReferenceObject ($expected | Sort-Object) -DifferenceObject $actual).Count -eq 0)
-    ), ($actual -join ', ')
+    $diff = @(Compare-Object -ReferenceObject ($expected | Sort-Object) -DifferenceObject $actual)
+    Check 'staged files match the allowlist exactly' ($diff.Count -eq 0) ($actual -join ', ')
 }
 else {
     Check 'staged files match the allowlist exactly' $false 'stage folder missing'
@@ -77,13 +79,15 @@ else {
 $infoPath = Join-Path $stage 'BUILD_INFO.txt'
 if (Test-Path -LiteralPath $infoPath) {
     $info = Get-Content -LiteralPath $infoPath -Raw
-    Check 'build info has version, commit, UTC date and SDK' (
-        $info -match 'version=0\.1\.0' -and $info -match 'commit=[0-9a-f]{40}' -and
-        $info -match 'utc=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z' -and $info -match 'dotnet_sdk=\d+\.\d+\.\d+'
-    ), ($info -replace "`r?`n", ' | ')
-    Check 'build info has no local paths or usernames' (
-        $info -notmatch '[A-Z]:\\Users\\' -and $info -notmatch 'AppData' -and $info -notmatch '@'
-    ), ($info -replace "`r?`n", ' | ')
+    $flat = $info -replace "`r?`n", ' | '
+    $ok = ($info -match 'version=0\.1\.0') -and
+          ($info -match 'commit=[0-9a-f]{40}') -and
+          ($info -match 'utc=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z') -and
+          ($info -match 'dotnet_sdk=\d+\.\d+\.\d+')
+    Check 'build info has version, commit, UTC date and SDK' $ok $flat
+    $ok = ($info -notmatch '[A-Z]:\\Users\\') -and
+          ($info -notmatch 'AppData') -and ($info -notmatch '@')
+    Check 'build info has no local paths or usernames' $ok $flat
 }
 else {
     Check 'build info has version, commit, UTC date and SDK' $false 'BUILD_INFO.txt missing'
@@ -92,12 +96,11 @@ else {
 if (Test-Path -LiteralPath $zip) {
     $want = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     $got = (Get-Content -LiteralPath "$zip.sha256" -TotalCount 1).Trim()
-    Check 'sha256 file matches the zip' ($got -eq $want), "want=$want got=$got"
+    Check 'sha256 file matches the zip' ($got -eq $want) "want=$want got=$got"
     $notes = Get-Content -LiteralPath (Join-Path $dist 'release-notes.md') -Raw
-    Check 'release notes carry hash, commit and warnings' (
-        $notes -match $want -and $notes -match '[0-9a-f]{40}' -and
-        $notes -match 'unsigned' -and $notes -match 'source'
-    ), 'release-notes.md missing required text'
+    $ok = ($notes -match $want) -and ($notes -match '[0-9a-f]{40}') -and
+          ($notes -match 'unsigned') -and ($notes -match 'source')
+    Check 'release notes carry hash, commit and warnings' $ok 'release-notes.md missing required text'
 }
 else {
     Check 'sha256 file matches the zip' $false 'zip missing'

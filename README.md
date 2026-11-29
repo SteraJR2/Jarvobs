@@ -1,100 +1,171 @@
 # Jarvis replay clip
 
-Saves the OBS replay buffer when you say a trigger phrase into the mic.
-Runs outside OBS, talks to it over obs-websocket, recognizes speech offline on
-the CPU (Vosk). Nothing is sent to the cloud, nothing uses the GPU.
+Saves the OBS replay buffer when you say a two-stage trigger into the microphone:
+the wake word **"gennaro"**, then the command **"clip"** (spoken as Italian
+"gennaro clippa") within 3 seconds.
 
-Trigger: **"gennaro clippa"** (Italian).
+The helper runs outside OBS, talks to it over obs-websocket v5, and recognizes
+speech offline on the CPU with Vosk. Nothing is sent to the cloud and no GPU is
+used. Incoming speech is never stored: the log only records matches, decoys,
+cooldown suppressions and near-misses, each with its confidence.
 
-## Setup (already done on this machine)
+## Requirements
+
+- Windows 10/11, Python 3.11 (3.13 should work but is untested).
+- OBS Studio with the obs-websocket v5 plugin (built into OBS 28+).
+- A working microphone. Anything that can run Vosk's small model on a CPU core.
+
+## OBS settings (once)
+
+1. In OBS: **Tools → WebSocket Server Settings** → enable the WebSocket server.
+   Note the port (4455 by default) and the password. The helper reads both from
+   OBS's own config automatically; you can override them with `OBS_WS_HOST`,
+   `OBS_WS_PORT`, `OBS_WS_PASSWORD` or command-line flags.
+2. In **Settings → Output → Replay Buffer**, set the buffer duration/size and the
+   recording format. Clips go to whatever folder OBS is configured to use.
+3. `jarvis.bat` starts OBS with `--startreplaybuffer`, so the buffer starts with
+   it. If OBS is already running, the launcher leaves it alone and you must
+   start the replay buffer yourself.
+
+## Setup
 
 ```powershell
+cd <this folder>
 python -m pip install -r requirements.txt
+copy config.example.json config.local.json
 ```
 
-Models live in `models/`:
+Edit `config.local.json` and fill in your own paths:
 
-- `vosk-model-small-it-0.22` — active, Italian (49 MB)
-- `vosk-model-small-en-us-0.15` — kept for the English phrase (41 MB)
+| Key | Meaning |
+|---|---|
+| `obs_exe` | Full path to `obs64.exe` |
+| `obs_workdir` | Its folder (`bin\64bit`); OBS must start from there |
+| `pythonw` | Full path to `pythonw.exe` (hidden, no console) |
+| `clip_dir` | Your replay-buffer folder, for reference only |
+| `launcher_stdout` / `launcher_stderr` | Where the hidden helper's output goes |
+| `pid_path` | PID file used by `stop_jarvis.bat` |
+| `obs_wait_seconds` | How long to wait for the websocket server (default 60) |
+| `device` | Microphone index or name substring; `null` means system default |
 
-## Step 1 — save a clip from the command line
+`config.local.json` is untracked. Never put the websocket password in a tracked
+file; the app reads it from OBS's config or `OBS_WS_PASSWORD`.
 
-Needs OBS running with *Tools → WebSocket Server Settings → Enable WebSocket server*.
+### Download the speech model
+
+The Vosk models are **not** in this repository (models total ~160 MB). Download
+and unzip the Italian small model:
 
 ```powershell
-python save_clip.py
+mkdir models
+Invoke-WebRequest https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip -OutFile models\it.zip
+Expand-Archive models\it.zip models\
+Rename-Item models\vosk-model-small-it-0.22 -NewName vosk-model-small-it-0.22  # if needed
+Remove-Item models\it.zip
 ```
 
-Prints `Clip saved.` or OBS's reason for refusing. The password is read from OBS's
-own config; override with `--password` or `OBS_WS_PASSWORD`.
-
-## Step 2 — see what the mic hears
+Optional English model, if you switch `model_path` in `config.json`:
 
 ```powershell
-python listen.py --list-devices   # pick a mic
-python listen.py                  # default mic
-python listen.py --device 38      # e.g. the WASAPI entry for the Yeti
-python listen.py --no-partials    # only finished phrases
+Invoke-WebRequest https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -OutFile models\en.zip
+Expand-Archive models\en.zip models\
+Remove-Item models\en.zip
 ```
 
-Prints the live level bar and every finished phrase. No OBS calls, no triggering.
+Both models are licensed **Apache 2.0** (as listed on the
+[Vosk models page](https://alphacephei.com/vosk/models)); no separate license
+file is shipped inside the archives. The models are third-party data, not
+covered by this repository's MIT license.
 
-## Step 3 — say the phrase, get a clip
+## Run and stop
 
 ```powershell
-python jarvis.py
-python jarvis.py --device 38
+jarvis.bat          # starts OBS with --startreplaybuffer + hidden helper
+stop_jarvis.bat     # stops only the helper, leaves OBS running
 ```
 
-It listens only while the replay buffer is running (it polls OBS every 2 s), fires at
-most once per 10 s, plays a two-tone beep on success and a low buzz on failure, and
-appends everything it heard to `heard.log`.
+The launcher refuses to start a second OBS or a second helper. The helper waits
+up to 60 seconds for the websocket server, then keeps retrying while listening.
+Its console output goes to the files named in `config.local.json`.
 
-Test without a microphone (feeds a synthesized wav through the real pipeline):
+For interactive use or debugging:
 
 ```powershell
-powershell -File tests\make_tts.ps1 -Text "gennaro clippa" -Out "$env:TEMP\tts.wav"
+python jarvis.py --list-devices
+python jarvis.py --debug                 # print every recognition + confidence
+python jarvis.py --device 38             # pick a microphone by index
 python jarvis.py --wav "$env:TEMP\tts.wav" --wav-repeat 3
 ```
 
-## Why the config has `trigger` and `decoys`
+## Config (tracked `config.json`)
 
-The Italian model's vocabulary has no word **clippa**; the closest is **clip**. Saying
-"gennaro clippa" decodes as `gennaro clip`, and a grammar containing `clippa` silently
-drops the word (leaving only `gennaro`). So:
-
-- `phrase` — what you say, used in messages and the log.
-- `trigger` — decoded word sequences that actually fire a clip.
-- `decoys` — decoded but never fired.
-
-Decoys exist because a grammar with a single path has no way to say "that was a
-different phrase": every input is bent onto the allowed words. With only
-`gennaro clip` in the grammar, "jarvis clip that" decoded as `gennaro clip` and fired.
-Adding the lookalikes as extra paths gives the decoder an honest choice, and it takes
-it — measured with an Italian voice:
-
-| said | grammar `[gennaro clip]` | grammar + decoys |
-|---|---|---|
-| gennaro clippa | `gennaro clip` → fires | `gennaro clip` → fires |
-| jarvis clip | `gennaro clip` → fires | `jarvis clip` → decoy |
-| jarvis clip that | `gennaro clip` → fires | `jarvis clip` → decoy |
-| service clip | `clip` | `service clip` → decoy |
-
-If some other phrase starts saving clips, add what the log says it heard to `decoys`
-and restart. The log marks these as `result=decoy ...`.
-
-To switch to English instead, set `model_path` to `models/vosk-model-small-en-us-0.15`,
-`phrase` to `jarvis clip that`, `trigger` to `["jarvis clip that"]`, and empty `decoys`.
-
-## Files
-
-| File | Purpose |
+| Key | Meaning |
 |---|---|
-| `obs_ws.py` | obs-websocket v5 client (stdlib only) |
-| `save_clip.py` | step 1 CLI |
-| `speech.py` | mic + Vosk plumbing shared by the steps |
-| `listen.py` | step 2 text printer |
-| `jarvis.py` | step 3 trigger loop |
-| `config.json` | model, phrase, grammar, cooldown, device, log |
-| `heard.log` | created by step 3 |
-| `tests/` | self-tests that need no OBS and no microphone |
+| `model_path` | Model folder, relative to this repo |
+| `phrase` | Display name of the spoken phrase |
+| `wake_word` / `command` | Decoded words for stage 1 and stage 2 |
+| `command_window_seconds` | Time allowed between wake and command (default 3) |
+| `min_confidence` | Minimum Vosk word confidence (default 0.7) |
+| `trigger` | Full decoded phrases that fire |
+| `decoys` | Decoded but never fired; they stop lookalikes from being forced onto the trigger |
+| `cooldown_seconds` | Minimum gap between clips (default 10) |
+| `device` | Microphone; overridden by `config.local.json` |
+| `log_path` | Log path (`heard.log`, ignored by git) |
+
+The Italian small model has no word "clippa"; it decodes "gennaro clippa" as
+`gennaro clip`. That is why the trigger words differ from the phrase you say.
+Grammar-constrained decoding limits the recognizer to the wake word, command,
+and decoys; everything else becomes `[unk]` and is discarded.
+
+## Tune false triggers
+
+```powershell
+python tests\tune_false_triggers.py
+```
+
+It synthesizes Italian (and one English-accented) TTS phrases, decodes them with
+the real grammar, and prints the text, confidence and decision. It finishes with
+counts of **false triggers** (non-target phrases that fired) and **misses**
+(target phrases that did not). Both should be zero.
+
+While gaming, count events in `heard.log`:
+
+```powershell
+(Select-String heard.log -Pattern 'result=saved').Count      # real saves
+(Select-String heard.log -Pattern 'result=decoy').Count      # ignored lookalikes
+(Select-String heard.log -Pattern 'result=near-miss').Count  # near misses
+(Select-String heard.log -Pattern 'result=cooldown').Count   # suppressed repeats
+```
+
+- Something else keeps saving clips: add the exact `heard=` text to `decoys`.
+- Your phrase is missed: check the `heard=` line; add its spelling to `trigger`
+  if the words decoded differently, or lower `min_confidence` (e.g. 0.6) if
+  confidence is low.
+- `jarvis.py --debug` prints every finalized recognition with word confidences
+  to the console only. It never writes a full transcript to disk.
+
+## Tests
+
+```powershell
+python tests\selftest_ws.py          # obs-websocket client, no OBS needed
+python tests\selftest_trigger.py     # matcher, cooldown, fake-OBS wav runs
+powershell -ExecutionPolicy Bypass -File tests\selftest_launcher.ps1
+```
+
+## Troubleshooting
+
+- **"OBS not reachable yet"** — the WebSocket server is off, the port/password
+  is wrong, or OBS is still starting. The helper retries automatically.
+- **No clips saved** — make sure the replay buffer is running; the helper only
+  listens while it is. Check the Output settings and the clip folder.
+- **Wrong microphone** — run `python jarvis.py --list-devices` and set `device`
+  in `config.local.json`.
+- **"(audio overflow)"** — the CPU is overloaded; close other CPU-heavy tasks.
+- **Everything decodes as `[unk]`** — speak closer to the mic, or check that
+  the model folder matches `model_path`.
+- **No beep** — the beep plays through the PC speakers; check the volume or the
+  console line if the system sound device is unavailable.
+
+## License
+
+MIT — see `LICENSE`. The downloaded Vosk models are Apache 2.0 (see above).

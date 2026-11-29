@@ -175,6 +175,52 @@ $unownedStartOut = & (Join-Path $scriptsDir "jarvis.ps1") 2>&1 | Out-String
 Check "real start leaves unowned OBS and clears stale owner" ((@(Get-Process -Id $unownedObs.Id -ErrorAction SilentlyContinue).Count -eq 1) -and -not (Test-Path -LiteralPath $ownedPid) -and $unownedStartOut -match "not taking ownership") $unownedStartOut
 Stop-Process -Id $unownedObs.Id -ErrorAction SilentlyContinue
 
-Remove-Item -LiteralPath $tmp -Recurse -Force
+# Quit closes only OBS started by this launcher; the fake OBS ignores close requests.
+Write-Cfg
+$stopScript = Join-Path $scriptsDir "stop_jarvis.ps1"
+if (Test-Path -LiteralPath $ownedPid) { Remove-Item -LiteralPath $ownedPid -Force }
+$badFlagsOut = & $stopScript -ForceObs 2>&1 | Out-String
+Check "force without close is rejected" ($LASTEXITCODE -eq 1 -and $badFlagsOut -match "requires -CloseObs") $badFlagsOut
+
+$unownedQuit = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+$unownedOut = & $stopScript -CloseObs 2>&1 | Out-String
+$unownedCode = $LASTEXITCODE
+Check "quit leaves unowned OBS running" ((@(Get-Process -Id $unownedQuit.Id -ErrorAction SilentlyContinue).Count -eq 1) -and $unownedCode -eq 0 -and $unownedOut -match "not started by this launcher") "$unownedCode $unownedOut"
+
+$bufferObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-OwnedPidFile $ownedPid $bufferObs
+$bufferOut = & $stopScript -CloseObs 2>&1 | Out-String
+$bufferCode = $LASTEXITCODE
+Check "quit with replay buffer active needs force when close is ignored" ($bufferCode -eq 2 -and $bufferOut -match "did not close within 10 s" -and (Test-Path -LiteralPath $ownedPid) -and (@(Get-Process -Id $bufferObs.Id -ErrorAction SilentlyContinue).Count -eq 1)) "$bufferCode $bufferOut"
+$forceOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
+$forceCode = $LASTEXITCODE
+Wait-Process -Id $bufferObs.Id -Timeout 5 -ErrorAction SilentlyContinue
+Check "force closes verified OBS and clears ownership" ($forceCode -eq 0 -and $forceOut -match "force-closed" -and -not (Test-Path -LiteralPath $ownedPid) -and (@(Get-Process -Id $bufferObs.Id -ErrorAction SilentlyContinue).Count -eq 0)) "$forceCode $forceOut"
+
+$recordObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+Write-OwnedPidFile $ownedPid $recordObs
+$recordOut = & $stopScript -CloseObs 2>&1 | Out-String
+$recordCode = $LASTEXITCODE
+Check "quit while recording needs force when close is ignored" ($recordCode -eq 2 -and $recordOut -match "did not close within 10 s" -and (Test-Path -LiteralPath $ownedPid) -and (@(Get-Process -Id $recordObs.Id -ErrorAction SilentlyContinue).Count -eq 1)) "$recordCode $recordOut"
+$forceRecordOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
+Wait-Process -Id $recordObs.Id -Timeout 5 -ErrorAction SilentlyContinue
+Check "force closes owned OBS after recording" ($LASTEXITCODE -eq 0 -and $forceRecordOut -match "force-closed" -and (@(Get-Process -Id $recordObs.Id -ErrorAction SilentlyContinue).Count -eq 0)) $forceRecordOut
+
+$staleQuit = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
+Start-Sleep -Milliseconds 300
+[IO.File]::WriteAllText($ownedPid, "$($staleQuit.Id)`n2000-01-01T00:00:00.0000000Z")
+$staleOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
+Check "stale owner file is ignored" ((@(Get-Process -Id $staleQuit.Id -ErrorAction SilentlyContinue).Count -eq 1) -and $staleOut -match "not started by this launcher" -and -not (Test-Path -LiteralPath $ownedPid)) $staleOut
+foreach ($procId in @($unownedQuit.Id, $bufferObs.Id, $recordObs.Id, $staleQuit.Id)) {
+    Stop-Process -Id $procId -ErrorAction SilentlyContinue
+}
+
+for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $tmp); $i++) {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 200
+}
 if ($failed) { exit 1 }
 Write-Output "0 failures"

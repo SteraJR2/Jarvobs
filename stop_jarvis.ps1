@@ -1,4 +1,4 @@
-param([string]$Config)
+param([string]$Config, [switch]$CloseObs, [switch]$ForceObs)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -6,28 +6,76 @@ $root = $PSScriptRoot
 if (-not $Config) { $Config = Join-Path $root 'config.local.json' }
 $cfg = if (Test-Path -LiteralPath $Config) { Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json } else { $null }
 $pidPath = Resolve-LocalPath $(if ($cfg) { $cfg.pid_path }) 'jarvis.pid'
+$obsPidPath = Resolve-LocalPath $(if ($cfg) { $cfg.obs_pid_path }) 'obs.pid'
 
-if (-not (Test-Path -LiteralPath $pidPath)) {
-    Write-Output "Helper is not running (no PID file)."
-    exit 0
-}
-$entry = Read-HelperPidFile $pidPath
-if (-not $entry) {
-    Remove-Item -LiteralPath $pidPath -Force
-    Write-Output "Stale PID file removed."
-    exit 0
-}
-$helper = Get-HelperProcess -ProcessId $entry.Pid -ExpectedStart $entry.Started
-if (-not $helper) {
-    $other = Get-Process -Id $entry.Pid -ErrorAction SilentlyContinue
-    if (-not $other) {
-        Remove-Item -LiteralPath $pidPath -Force
-        Write-Output "Helper was already stopped; stale PID file removed."
-        exit 0
-    }
-    Write-Output "PID $($entry.Pid) belongs to $($other.ProcessName), not the helper. Nothing stopped."
+if ($ForceObs -and -not $CloseObs) {
+    Write-Error '-ForceObs requires -CloseObs.' -ErrorAction Continue
     exit 1
 }
-Stop-Process -Id $helper.Id
-Remove-Item -LiteralPath $pidPath -Force
-Write-Output "Helper stopped (PID $($helper.Id)). OBS was left running."
+
+$helperCode = 0
+if (-not (Test-Path -LiteralPath $pidPath)) {
+    Write-Output "Helper is not running (no PID file)."
+}
+else {
+    $entry = Read-HelperPidFile $pidPath
+    if (-not $entry) {
+        Remove-Item -LiteralPath $pidPath -Force
+        Write-Output "Stale PID file removed."
+    }
+    else {
+        $helper = Get-HelperProcess -ProcessId $entry.Pid -ExpectedStart $entry.Started
+        if (-not $helper) {
+            $other = Get-Process -Id $entry.Pid -ErrorAction SilentlyContinue
+            if (-not $other) {
+                Remove-Item -LiteralPath $pidPath -Force
+                Write-Output "Helper was already stopped; stale PID file removed."
+            }
+            else {
+                Write-Output "PID $($entry.Pid) belongs to $($other.ProcessName), not the helper. Nothing stopped."
+                $helperCode = 1
+            }
+        }
+        else {
+            Stop-Process -Id $helper.Id
+            Remove-Item -LiteralPath $pidPath -Force
+            if ($CloseObs) { Write-Output "Helper stopped (PID $($helper.Id))." }
+            else { Write-Output "Helper stopped (PID $($helper.Id)). OBS was left running." }
+        }
+    }
+}
+
+if (-not $CloseObs) { exit $helperCode }
+
+$owner = Get-OwnedProcess -Path $obsPidPath -ProcessNames @('obs64')
+if (-not $owner) {
+    if (Test-Path -LiteralPath $obsPidPath) { Remove-Item -LiteralPath $obsPidPath -Force }
+    Write-Output "OBS was not started by this launcher; left it running."
+    exit 0
+}
+
+if ($ForceObs) {
+    $verify = Get-OwnedProcess -Path $obsPidPath -ProcessNames @('obs64')
+    if (-not $verify) {
+        if (Test-Path -LiteralPath $obsPidPath) { Remove-Item -LiteralPath $obsPidPath -Force }
+        Write-Output "OBS was not started by this launcher; left it running."
+        exit 0
+    }
+    Stop-Process -Id $verify.Id -Force
+    Remove-Item -LiteralPath $obsPidPath -Force
+    Write-Output "OBS force-closed (PID $($verify.Id))."
+    exit 0
+}
+
+$owner.CloseMainWindow() | Out-Null
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while ([DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 250
+    if (-not (Get-Process -Id $owner.Id -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $obsPidPath -Force
+        Write-Output "OBS closed gracefully (PID $($owner.Id))."
+        exit 0
+    }
+}
+Write-Output "OBS did not close within 10 s (PID $($owner.Id))."
+exit 2

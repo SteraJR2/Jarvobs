@@ -20,8 +20,16 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 
 function Invoke-Build {
     param([string[]]$BuildArgs)
-    $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $script @BuildArgs 2>&1 | Out-String
-    return @{ Code = $LASTEXITCODE; Text = $output }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $script @BuildArgs 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return @{ Code = $code; Text = $output }
 }
 
 $expected = @(

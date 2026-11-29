@@ -13,6 +13,31 @@ if ($ForceObs -and -not $CloseObs) {
     exit 1
 }
 
+# Best-effort buffer stop for OBS we verified as ours. No pipes are redirected:
+# pythonw is short-lived, and its output must never reach the launcher UI.
+function Invoke-BufferStop {
+    $scriptPath = Join-Path $root 'jarvis.py'
+    $pythonw = if ($cfg) { $cfg.pythonw } else { $null }
+    if (-not $pythonw -or -not (Test-Path -LiteralPath $scriptPath)) { return }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $pythonw
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $quotedScript = '"' + $scriptPath.Replace('"', '\"') + '"'
+        $psi.Arguments = "$quotedScript --stop-buffer"
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try {
+            # jarvis.py allows 2 s to connect and 5 s to poll, so allow 8 s.
+            if (-not $proc.WaitForExit(8000)) { $proc.Kill() }
+        }
+        finally { $proc.Dispose() }
+    }
+    catch {
+        # The optional buffer stop must not prevent OBS from being closed.
+    }
+}
+
 $helperCode = 0
 if (-not (Test-Path -LiteralPath $pidPath)) {
     Write-Output "Helper is not running (no PID file)."
@@ -71,6 +96,7 @@ if ($ForceObs) {
     exit $quitCode
 }
 
+Invoke-BufferStop
 $owner.CloseMainWindow() | Out-Null
 $deadline = [DateTime]::UtcNow.AddSeconds(10)
 while ([DateTime]::UtcNow -lt $deadline) {

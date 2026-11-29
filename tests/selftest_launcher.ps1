@@ -9,8 +9,16 @@ $scriptsDir = Join-Path $tmp "scripts"
 New-Item -ItemType Directory -Path $scriptsDir | Out-Null
 $root = Split-Path -Parent $PSScriptRoot
 Copy-Item -LiteralPath (Join-Path $root "jarvis.ps1") -Destination (Join-Path $scriptsDir "jarvis.ps1")
+Copy-Item -LiteralPath (Join-Path $root "jarvis.py") -Destination (Join-Path $scriptsDir "jarvis.py")
 Copy-Item -LiteralPath (Join-Path $root "stop_jarvis.ps1") -Destination (Join-Path $scriptsDir "stop_jarvis.ps1")
 Copy-Item -LiteralPath (Join-Path $root "jarvis-common.ps1") -Destination (Join-Path $scriptsDir "jarvis-common.ps1") -ErrorAction SilentlyContinue
+
+$bufferStopMarker = Join-Path $tmp "buffer-stop-called.txt"
+$fakePythonw = Join-Path $tmp "fake-pythonw.cmd"
+[IO.File]::WriteAllText($fakePythonw, "@echo off`necho %* > `"$bufferStopMarker`"")
+function Clear-BufferStopMarker {
+    if (Test-Path -LiteralPath $bufferStopMarker) { Remove-Item -LiteralPath $bufferStopMarker -Force }
+}
 
 function Write-Cfg([hashtable]$overrides = @{}) {
     $cfg = @{
@@ -82,10 +90,13 @@ Run-Dry
 Check "launcher ignores python process without jarvis.py" ($dryCode -eq 0 -and $dryOut -match "start .*pythonw" -and $dryOut -notmatch "helper already running") $dryOut
 
 [IO.File]::WriteAllText($pidFile, [string]$fake.Id)
+Write-Cfg @{ pythonw = $fakePythonw }
+Clear-BufferStopMarker
 $stopOut = & (Join-Path $scriptsDir "stop_jarvis.ps1") 2>&1 | Out-String
 $stopCode = $LASTEXITCODE
 $stillAlive = @(Get-Process -Id $fake.Id -ErrorAction SilentlyContinue).Count -eq 1
 Check "stop script refuses python process without jarvis.py" ($stopCode -eq 1 -and $stillAlive) "$stopCode $stopOut"
+Check "quit without -CloseObs never stops the buffer" (-not (Test-Path -LiteralPath $bufferStopMarker)) "marker was created"
 
 . (Join-Path $scriptsDir "jarvis-common.ps1")
 Write-HelperPidFile $pidFile $fake
@@ -176,7 +187,7 @@ Check "real start leaves unowned OBS and clears stale owner" ((@(Get-Process -Id
 Stop-Process -Id $unownedObs.Id -ErrorAction SilentlyContinue
 
 # Quit closes only OBS started by this launcher; the fake OBS ignores close requests.
-Write-Cfg
+Write-Cfg @{ pythonw = $fakePythonw }
 $stopScript = Join-Path $scriptsDir "stop_jarvis.ps1"
 if (Test-Path -LiteralPath $ownedPid) { Remove-Item -LiteralPath $ownedPid -Force }
 $badFlagsOut = & $stopScript -ForceObs 2>&1 | Out-String
@@ -184,20 +195,27 @@ Check "force without close is rejected" ($LASTEXITCODE -eq 1 -and $badFlagsOut -
 
 $unownedQuit = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 300
+Clear-BufferStopMarker
 $unownedOut = & $stopScript -CloseObs 2>&1 | Out-String
 $unownedCode = $LASTEXITCODE
 Check "quit leaves unowned OBS running" ((@(Get-Process -Id $unownedQuit.Id -ErrorAction SilentlyContinue).Count -eq 1) -and $unownedCode -eq 0 -and $unownedOut -match "not started by this launcher") "$unownedCode $unownedOut"
+Check "quit never stops the buffer of unowned OBS" (-not (Test-Path -LiteralPath $bufferStopMarker)) "marker was created"
 
 $bufferObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 300
 Write-OwnedPidFile $ownedPid $bufferObs
+Clear-BufferStopMarker
 $bufferOut = & $stopScript -CloseObs 2>&1 | Out-String
 $bufferCode = $LASTEXITCODE
 Check "quit with replay buffer active needs force when close is ignored" ($bufferCode -eq 2 -and $bufferOut -match "did not close within 10 s" -and (Test-Path -LiteralPath $ownedPid) -and (@(Get-Process -Id $bufferObs.Id -ErrorAction SilentlyContinue).Count -eq 1)) "$bufferCode $bufferOut"
+Check "quit stops the buffer of owned OBS before closing" ((Test-Path -LiteralPath $bufferStopMarker) -and ((Get-Content -LiteralPath $bufferStopMarker -Raw) -match "--stop-buffer")) (Get-Content -LiteralPath $bufferStopMarker -Raw -ErrorAction SilentlyContinue)
+Clear-BufferStopMarker
 $forceOut = & $stopScript -CloseObs -ForceObs 2>&1 | Out-String
 $forceCode = $LASTEXITCODE
 Wait-Process -Id $bufferObs.Id -Timeout 5 -ErrorAction SilentlyContinue
 Check "force closes verified OBS and clears ownership" ($forceCode -eq 0 -and $forceOut -match "force-closed" -and -not (Test-Path -LiteralPath $ownedPid) -and (@(Get-Process -Id $bufferObs.Id -ErrorAction SilentlyContinue).Count -eq 0)) "$forceCode $forceOut"
+Check "force quit never stops the buffer" (-not (Test-Path -LiteralPath $bufferStopMarker)) "marker was created"
+Check "quit output contains no local paths" (($unownedOut + $bufferOut + $forceOut) -notmatch [regex]::Escape($tmp)) "$unownedOut $bufferOut $forceOut"
 
 $recordObs = Start-Process -FilePath $stubExe -ArgumentList '--startreplaybuffer' -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 300
@@ -246,6 +264,7 @@ foreach ($procId in @($unownedQuit.Id, $bufferObs.Id, $recordObs.Id, $staleQuit.
                      $foreignHelper.Id, $foreignObs.Id, $forceForeignObs.Id)) {
     Stop-Process -Id $procId -ErrorAction SilentlyContinue
 }
+Write-Cfg
 
 # Status aggregation emits only redacted boolean state.
 Copy-Item -LiteralPath (Join-Path $root "jarvis.py") -Destination (Join-Path $scriptsDir "jarvis.py") -Force

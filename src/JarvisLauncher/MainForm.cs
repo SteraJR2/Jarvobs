@@ -54,7 +54,7 @@ internal sealed class MainForm : Form
         _root = RootFinder.FindRoot(AppContext.BaseDirectory);
         if (_root is null)
         {
-            _status.Text = "Status: repo root not found";
+            _status.Text = RootFinder.MissingRootMessage;
             _start.Enabled = false;
             _quit.Enabled = false;
             return;

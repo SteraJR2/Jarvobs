@@ -5,6 +5,9 @@ namespace JarvisLauncher;
 
 internal static class RootFinder
 {
+    public const string MissingRootMessage =
+        "Status: put JarvisLauncher.exe beside jarvis.ps1 and config.example.json";
+
     /// <summary>
     /// Walk upward from a directory and return the first folder that contains
     /// both repository markers. A config.local.json by itself is not a marker.

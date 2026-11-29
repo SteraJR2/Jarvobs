@@ -50,6 +50,25 @@ File.WriteAllText(Path.Combine(localOnly, "config.local.json"), "{}");
 Check("FindRoot never trusts config.local.json alone", RootFinder.FindRoot(localDeep) is null,
       RootFinder.FindRoot(localDeep) ?? "not null");
 
+string releaseDir = NewTempDir();
+File.WriteAllText(Path.Combine(releaseDir, "JarvisLauncher.exe"), "");
+File.WriteAllText(Path.Combine(releaseDir, "jarvis.ps1"), "");
+File.WriteAllText(Path.Combine(releaseDir, "config.example.json"), "{}");
+Check("release layout with exe and both markers is found",
+      RootFinder.FindRoot(releaseDir) == releaseDir,
+      RootFinder.FindRoot(releaseDir) ?? "null");
+
+string randomExeDir = NewTempDir();
+File.WriteAllText(Path.Combine(randomExeDir, "JarvisLauncher.exe"), "");
+string? randomRoot = RootFinder.FindRoot(randomExeDir, 1);
+Check("exe alone in a random folder is not treated as a root", randomRoot is null,
+      randomRoot ?? "not null");
+Check("missing root message names both markers and the exe",
+      RootFinder.MissingRootMessage.Contains("JarvisLauncher.exe") &&
+      RootFinder.MissingRootMessage.Contains("jarvis.ps1") &&
+      RootFinder.MissingRootMessage.Contains("config.example.json"),
+      RootFinder.MissingRootMessage);
+
 var gate = new ActionGate();
 bool first = gate.TryBegin();
 bool second = gate.TryBegin();
@@ -113,7 +132,7 @@ bool iconSizesOk = iconBytes is not null &&
 Check("blue circle icon has the five required sizes", iconHeaderOk && iconSizesOk,
       iconBytes is null ? "jarvis.ico missing" : $"bytes={iconBytes.Length}");
 
-foreach (string dir in new[] { root, scriptOnly, localOnly })
+foreach (string dir in new[] { root, scriptOnly, localOnly, releaseDir, randomExeDir })
 {
     try { Directory.Delete(dir, true); }
     catch (IOException) { }

@@ -146,6 +146,32 @@ def test_low_confidence_does_not_fire() -> None:
           not decision.matched and decision.reason == "near-miss", repr(decision))
 
 
+def test_config_numbers_are_validated_without_echoing_values() -> None:
+    try:
+        jarvis.config_number({"min_confidence": "secret-token"}, "min_confidence",
+                             0.7, 0.0, 1.0)
+    except SystemExit as exc:
+        ok = "min_confidence" in str(exc) and "secret-token" not in str(exc)
+    else:
+        ok = False
+    check("bad numeric config is rejected without echoing value", ok)
+
+
+def test_log_path_must_be_a_log_file() -> None:
+    try:
+        jarvis.validate_log_path("transcript.txt")
+    except SystemExit:
+        rejected = True
+    else:
+        rejected = False
+    check("log path must end in .log", rejected and jarvis.validate_log_path("heard.log") == "heard.log")
+
+
+def test_password_is_redacted() -> None:
+    output = jarvis.redact("auth failed for supersecretpassword", "supersecretpassword")
+    check("password removed from error text", "supersecretpassword" not in output and "***" in output, output)
+
+
 def test_helper_starts_inactive_replay_buffer() -> None:
     with MockOBS(buffer_active=False) as mock:
         link = jarvis.ObsLink("127.0.0.1", mock.port, PASSWORD, timeout=1.0)
@@ -289,6 +315,9 @@ if __name__ == "__main__":
     test_local_config_overlay()
     test_wait_for_obs_returns_when_server_is_up()
     test_wait_for_obs_gives_up_at_deadline()
+    test_config_numbers_are_validated_without_echoing_values()
+    test_log_path_must_be_a_log_file()
+    test_password_is_redacted()
     test_helper_starts_inactive_replay_buffer()
     test_helper_leaves_active_replay_buffer_alone()
     test_two_stage_wake_then_command()

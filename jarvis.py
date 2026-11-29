@@ -249,6 +249,29 @@ def wav_chunks(path: str, repeats: int = 1) -> Iterator[tuple[bytes, bool]]:
             yield silence, False
 
 
+def config_number(config: dict, key: str, default: float, low: float, high: float) -> float:
+    """Read a bounded numeric setting without echoing its raw value in errors."""
+    try:
+        value = float(config.get(key, default))
+    except (TypeError, ValueError):
+        raise SystemExit(f"config: {key} must be a number in {low:g}-{high:g}") from None
+    if not low <= value <= high:
+        raise SystemExit(f"config: {key} must be a number in {low:g}-{high:g}")
+    return value
+
+
+def validate_log_path(path: str) -> str:
+    """Only .log files match .gitignore, so debug output cannot be staged."""
+    if not str(path).lower().endswith(".log"):
+        raise SystemExit("config: log_path must end in .log so git ignores it")
+    return path
+
+
+def redact(text: str, secret: str | None) -> str:
+    """Keep a websocket password out of console lines and persisted logs."""
+    return text.replace(secret, "***") if secret else text
+
+
 # -- logging -----------------------------------------------------------------
 class HeardLog:
     def __init__(self, path: str):
@@ -324,8 +347,8 @@ def main(argv: list[str] | None = None) -> int:
     phrase = config.get("phrase") or "gennaro clippa"
     wake = config.get("wake_word") or "gennaro"
     command = config.get("command") or "clip"
-    window = float(config.get("command_window_seconds", 3))
-    threshold = float(config.get("min_confidence", 0.5))
+    window = config_number(config, "command_window_seconds", 3, 0.1, 60)
+    threshold = config_number(config, "min_confidence", 0.5, 0.0, 1.0)
     trigger_phrases = config.get("trigger") or [f"{wake} {command}"]
     decoys = config.get("decoys") or []
     # Decoys are decoded but never fire: they give the grammar an honest path for
@@ -333,8 +356,9 @@ def main(argv: list[str] | None = None) -> int:
     grammar = config.get("grammar") or list(dict.fromkeys(
         [wake, command, f"{wake} {command}", *trigger_phrases, *decoys]
     ))
-    cooldown = args.cooldown if args.cooldown is not None else float(config.get("cooldown_seconds", 10))
-    log_path = config.get("log_path") or os.path.join(ROOT, "heard.log")
+    cooldown = (args.cooldown if args.cooldown is not None
+                else config_number(config, "cooldown_seconds", 10, 0, 3600))
+    log_path = validate_log_path(config.get("log_path") or os.path.join(ROOT, "heard.log"))
     if not os.path.isabs(log_path):
         log_path = os.path.join(ROOT, log_path)
 
@@ -362,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Replay buffer was stopped; started it automatically.")
             heard_log.write("-", "replay buffer auto-started")
         elif buffer_state in ("unavailable", "failed"):
-            print(f"Could not check replay buffer yet: {link.last_error}")
+            print(f"Could not check replay buffer yet: {redact(str(link.last_error), password)}")
 
     try:
         print("Loading model...", end="", flush=True)
@@ -427,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
                     print("Replay buffer stopped - waiting.")
                 if active is None and not waiting_note:
                     clear_status()
-                    print(f"OBS not reachable yet: {link.last_error}")
+                    print(f"OBS not reachable yet: {redact(str(link.last_error), password)}")
                     waiting_note = True
                 was_active = bool(active)
 
@@ -478,8 +502,9 @@ def main(argv: list[str] | None = None) -> int:
                     try:
                         link.save()
                     except OBSWebSocketError as exc:
-                        print(f"{stamp} \"{text}\"  -> save FAILED: {exc}")
-                        heard_log.write(text, f"save failed: {exc}", confidence)
+                        failure = redact(str(exc), password)
+                        print(f"{stamp} \"{text}\"  -> save FAILED: {failure}")
+                        heard_log.write(text, f"save failed: {failure}", confidence)
                         beep(False)
                     else:
                         took = time.monotonic() - started

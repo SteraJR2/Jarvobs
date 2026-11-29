@@ -39,7 +39,7 @@ Check 'README points to the release build and verify scripts' `
 Check 'README does not promise ignored design docs to release users' `
     ($readme -notmatch 'kept in the repository as documentation') 'stale docs claim'
 Check 'README notes Python on PATH for verification' `
-    ($readme -match 'Python 3\.11 must be on PATH') 'PATH prerequisite missing'
+    ($readme -match 'Python\s+3\.11 must be on `PATH`') 'PATH prerequisite missing'
 
 Write-Output "$failures failures"
 exit $(if ($failures -eq 0) { 0 } else { 1 })
